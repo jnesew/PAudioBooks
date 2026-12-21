@@ -11,6 +11,7 @@ data class InspectedAudio(
     val discNumber: Int? = null,
     val trackNumber: Int? = null,
     val mimeType: String? = null,
+    val alternativeNarrator: String? = null,
 ) {
     val author get() = bookMetadata.author
     val narrator get() = bookMetadata.narrator

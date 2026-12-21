@@ -26,6 +26,34 @@ internal object Timeline {
         if (sum > Long.MAX_VALUE - position.offsetMs) return null
         return sum + position.offsetMs
     }
+    /** Walk only durations needed for this skip; an unrelated unknown file is no obstacle. */
+    fun skip(tracks: List<TrackSpan>, start: TrackPosition, deltaMs: Long): TrackPosition? {
+        var index = start.index
+        if (index !in tracks.indices || start.offsetMs < 0) return null
+        var position = tracks[index].durationMs?.let { start.offsetMs.coerceAtMost(it) } ?: start.offsetMs
+        if (deltaMs < 0) {
+            var left = if (deltaMs == Long.MIN_VALUE) Long.MAX_VALUE else -deltaMs
+            while (left > position) {
+                val previous = tracks.getOrNull(index - 1)?.durationMs ?: return TrackPosition(index, 0)
+                left -= position
+                index--
+                position = previous
+            }
+            return TrackPosition(index, position - left)
+        }
+        var left = deltaMs
+        while (true) {
+            val duration = tracks[index].durationMs
+            if (duration == null) return TrackPosition(index, position + minOf(left, Long.MAX_VALUE - position))
+            val remaining = duration - position
+            if (left < remaining) return TrackPosition(index, position + left)
+            if (index == tracks.lastIndex) return TrackPosition(index, duration)
+            left -= remaining
+            index++
+            position = 0
+        }
+    }
+
     fun fromBook(tracks: List<TrackSpan>, value: Long): TrackPosition? {
         val total = total(tracks) ?: return null
         if (value !in 0..total) return null

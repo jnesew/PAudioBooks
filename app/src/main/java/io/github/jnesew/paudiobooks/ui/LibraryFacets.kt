@@ -4,7 +4,7 @@ import io.github.jnesew.paudiobooks.library.BookSummary
 import java.text.Normalizer
 import java.util.Locale
 
-internal enum class LibraryFacet { GENRE, AUTHOR }
+internal typealias LibraryFacet = io.github.jnesew.paudiobooks.preferences.LibraryFacet
 internal data class LibraryFacetOption(val key: String, val label: String?, val count: Int)
 internal const val MISSING_FACET = "missing"
 internal const val MAX_GENRES_PER_BOOK = 64
@@ -24,20 +24,47 @@ private fun authorLabels(value: String?): List<String?> {
     val names = if (parts.size > 1 && parts.all { it.split(' ').size >= 2 }) parts else listOf(label)
     return names.distinctBy(::facetKey).take(MAX_AUTHORS_PER_BOOK)
 }
+private fun genreLabels(value: String): Sequence<String> = sequence {
+    for (part in value.splitToSequence(',', ';')) {
+        for (group in part.splitToSequence("//", " /", "/ ")) {
+            val label = facetLabel(group) ?: continue
+            // A compact slash can also belong to a genre such as Sci-Fi/Fantasy.
+            if (label.count { it == '/' } == 1 && !label.startsWith('/') && !label.endsWith('/')) yield(label)
+            yieldAll(label.splitToSequence('/').mapNotNull(::facetLabel))
+        }
+    }
+}
+
 internal fun BookSummary.facetValues(field: LibraryFacet): List<String?> = when (field) {
-    LibraryFacet.GENRE -> book.importedGenre.orEmpty().splitToSequence(',').mapNotNull(::facetLabel)
+    LibraryFacet.GENRE -> genreLabels(book.importedGenre.orEmpty())
         .distinctBy(::facetKey).take(MAX_GENRES_PER_BOOK).toList().takeIf { it.isNotEmpty() } ?: listOf(null)
     LibraryFacet.AUTHOR -> authorLabels(book.displayAuthor)
+    LibraryFacet.LANGUAGE -> listOf(book.catalog?.language)
+    LibraryFacet.ABRIDGEMENT -> listOf(book.catalog?.abridgement)
 }
 private fun BookSummary.facetKeys(field: LibraryFacet) = facetValues(field).map(::facetKey).toSet()
-internal fun filterBookFacets(books: List<BookSummary>, genres: Set<String>, authors: Set<String>): List<BookSummary> =
-    books.filter { (genres.isEmpty() || it.facetKeys(LibraryFacet.GENRE).any(genres::contains)) &&
-        (authors.isEmpty() || it.facetKeys(LibraryFacet.AUTHOR).any(authors::contains)) }
+internal data class FacetSelection(
+    val genres: Set<String>, val authors: Set<String>,
+    val languages: Set<String> = emptySet(), val abridgements: Set<String> = emptySet()
+) {
+    operator fun get(field: LibraryFacet) = when (field) {
+        LibraryFacet.GENRE -> genres
+        LibraryFacet.AUTHOR -> authors
+        LibraryFacet.LANGUAGE -> languages
+        LibraryFacet.ABRIDGEMENT -> abridgements
+    }
+}
 
-/** Choices come from the whole library; counts respect search/status and the other facet. */
+internal fun filterBookFacets(books: List<BookSummary>, selection: FacetSelection,
+    except: LibraryFacet? = null): List<BookSummary> {
+    val active = LibraryFacet.entries.filter { it != except && selection[it].isNotEmpty() }
+    if (active.isEmpty()) return books
+    return books.filter { book -> active.all { field -> book.facetKeys(field).any(selection[field]::contains) } }
+}
+
+/** Counts respect search/status and all other selected facets. */
 internal fun libraryFacetOptions(
-    books: List<BookSummary>, base: List<BookSummary>, field: LibraryFacet,
-    genres: Set<String>, authors: Set<String>
+    books: List<BookSummary>, base: List<BookSummary>, field: LibraryFacet, selection: FacetSelection
 ): List<LibraryFacetOption> {
     val labels = linkedMapOf<String, String?>()
     books.forEach { book ->
@@ -46,11 +73,10 @@ internal fun libraryFacetOptions(
             if (key !in labels || value != null && value < labels[key].orEmpty()) labels[key] = value
         }
     }
-    val selected = if (field == LibraryFacet.GENRE) genres else authors
+    val selected = selection[field]
     // A removed book must not leave an invisible filter that cannot be unchecked.
     selected.forEach { if (it !in labels) labels[it] = it.takeIf { it != MISSING_FACET }?.removePrefix("value:") }
-    val eligible = filterBookFacets(base, if (field == LibraryFacet.GENRE) emptySet() else genres,
-        if (field == LibraryFacet.AUTHOR) emptySet() else authors)
+    val eligible = filterBookFacets(base, selection, except = field)
     val counts = mutableMapOf<String, Int>()
     eligible.forEach { book -> book.facetKeys(field).forEach { key -> counts[key] = (counts[key] ?: 0) + 1 } }
     return labels.map { (key, label) -> LibraryFacetOption(key, label, counts[key] ?: 0) }

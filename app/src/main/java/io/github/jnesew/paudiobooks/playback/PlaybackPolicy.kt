@@ -4,6 +4,10 @@ package io.github.jnesew.paudiobooks.playback
  * Pure rules for controller access, idle shutdown, progress failures and chapter timers.
  */
 internal object PlaybackPolicy {
+    /** A buffered or focus-suppressed play request is not a user pause. */
+    fun hasPlaybackIntent(playWhenReady: Boolean, idle: Boolean, ended: Boolean): Boolean =
+        playWhenReady && !idle && !ended
+
     const val IDLE_TIMEOUT_MS = 600_000L
     const val SHUTDOWN_FLUSH_TIMEOUT_SECONDS = 2L
 

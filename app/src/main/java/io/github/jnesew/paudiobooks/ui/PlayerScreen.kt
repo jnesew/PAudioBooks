@@ -58,8 +58,8 @@ fun MiniPlayer(playback: PlaybackConnection, onOpen: () -> Unit, onError: (Int) 
                 (details?.book?.displayAuthor ?: playback.state.author)?.let { Text(it, maxLines = 1, style = MaterialTheme.typography.bodySmall) }
             }
             }
-            IconAction(if (playback.state.playing) R.drawable.ic_pause else R.drawable.ic_play, stringResource(if (playback.state.playing) R.string.pause else R.string.play), { scope.launch { val c = playback.controller ?: return@launch; if (playback.state.playing) { if (!c.pauseAndSave()) onError(R.string.progress_save_failed) } else c.play() } }, enabled = playback.controller != null)
-            IconAction(R.drawable.ic_forward_skip, pluralStringResource(R.plurals.forward_by_seconds, settings.skipForwardSeconds, settings.skipForwardSeconds), { playback.controller?.seekTo(forwardPosition(playback.state.positionMs, settings.skipForwardSeconds, playback.state.durationMs)) }, enabled = playback.controller != null && playback.state.ready, seconds = settings.skipForwardSeconds)
+            IconAction(if (playback.state.playbackRequested) R.drawable.ic_pause else R.drawable.ic_play, stringResource(if (playback.state.playbackRequested) R.string.pause else R.string.play), { scope.launch { val c = playback.controller ?: return@launch; if (playback.state.playbackRequested) { if (!c.pauseAndSave()) onError(R.string.progress_save_failed) } else c.play() } }, enabled = playback.controller != null)
+            IconAction(R.drawable.ic_forward_skip, pluralStringResource(R.plurals.forward_by_seconds, settings.skipForwardSeconds, settings.skipForwardSeconds), { scope.launch { if (playback.controller?.timedSkip(playback.state.bookId, true) != true) onError(R.string.playback_failed) } }, enabled = playback.controller != null && playback.state.ready, seconds = settings.skipForwardSeconds)
         }
     }
 }
@@ -104,32 +104,33 @@ internal fun PlayerScreen(details: BookDetails?, playback: PlaybackConnection, d
         return success
     }
     fun seekChapter(index: Int) { scope.launch { seekChapterCommand(index) } }
-    fun toggle() { scope.launch { if (controller != null) { if (state.playing) { if (!controller.pauseAndSave()) onError(R.string.progress_save_failed) } else controller.play() } } }
+    fun toggle() { scope.launch { if (controller != null) { if (state.playbackRequested) { if (!controller.pauseAndSave()) onError(R.string.progress_save_failed) } else controller.play() } } }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val coverWidth = minOf((maxWidth - 40.dp).coerceAtLeast(0.dp) * 0.9f, 360.dp)
-            val coverHeight = minOf(300.dp, maxHeight * if (maxWidth >= 600.dp) 0.35f else 0.32f)
-            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconAction(R.drawable.ic_collapse, stringResource(R.string.collapse_player), onClose)
-                    Text(stringResource(R.string.player), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.width(48.dp))
+        PlayerLayout(
+            onClose = onClose,
+            cover = { modifier -> details?.book?.let { BookCover(it, modifier) } },
+            metadata = {
+                if (state.failed || state.saveFailed) {
+                    Text(stringResource(if (state.saveFailed) R.string.progress_save_failed else R.string.playback_failed), color = MaterialTheme.colorScheme.error)
+                    if (state.failed) TextButton(onClick={ scope.launch { if (state.bookId==null || controller?.loadBook(state.bookId)!=true) onError(R.string.playback_failed) } }) { Text(stringResource(R.string.retry_audio)) }
+                    if (state.saveFailed) TextButton(onClick = { scope.launch { if (controller?.command(PlaybackService.RETRY_SAVE) != true) onError(R.string.progress_save_failed) } }) { Text(stringResource(R.string.retry)) }
                 }
-                details?.book?.let { BookCover(it, Modifier.sizeIn(maxWidth = coverWidth, maxHeight = coverHeight)) }
-                Spacer(Modifier.height(16.dp))
                 Text(details?.book?.displayTitle ?: state.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                (details?.book?.displayAuthor ?: state.author)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                (details?.book?.displayAuthor ?: state.author)?.let { Text(it, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center) }
                 Spacer(Modifier.height(12.dp))
-                chapter?.let { Text(it.title ?: stringResource(R.string.chapter_number, currentChapter + 1), style = MaterialTheme.typography.titleMedium) }
-                val seekLabel = stringResource(R.string.seek_scope)
-                Row(Modifier.semantics { contentDescription = seekLabel }, horizontalArrangement = Arrangement.Center) {
+                chapter?.let { Text(it.title ?: stringResource(R.string.chapter_number, currentChapter + 1), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
+            },
+            timeline = {
+                Text(stringResource(R.string.timeline_label), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    modifier = Modifier.selectableGroup()) {
                     FilterChip(!bookScope, { setBookScope(false) }, label = { Text(stringResource(R.string.chapter_scope)) })
-                    Spacer(Modifier.width(8.dp))
                     FilterChip(bookScope, { setBookScope(true) }, enabled = duration != null, label = { Text(stringResource(R.string.book_scope)) })
                     if (state.undoAvailable) IconAction(R.drawable.ic_undo, stringResource(R.string.undo_seek), {
                         scope.launch { if (controller?.command(PlaybackService.UNDO_SEEK) != true) onError(R.string.playback_failed) }
-                    }, enabled = state.ready)
+                    }, enabled = state.ready) else Spacer(Modifier.size(48.dp))
                 }
                 Slider(value = dragging ?: if (range != null && range > 0) (elapsed.toDouble() / range).toFloat().coerceIn(0f, 1f) else 0f,
                     onValueChange = { dragging = it }, onValueChangeFinished = {
@@ -140,23 +141,44 @@ internal fun PlayerScreen(details: BookDetails?, playback: PlaybackConnection, d
                         contentDescription = resources.getString(R.string.seek_position)
                         stateDescription = resources.getString(R.string.seek_accessible_value, mediaTime(elapsed), range?.let { mediaTime(it) } ?: resources.getString(R.string.unknown_duration))
                     })
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(mediaTime(elapsed)); Text(range?.let { "−" + mediaTime((it - elapsed).coerceAtLeast(0)) } ?: stringResource(R.string.unknown_duration)) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    IconAction(R.drawable.ic_previous, stringResource(R.string.previous_chapter), { seekChapter(currentChapter - 1) }, enabled = controller != null && state.ready && currentChapter > 0)
-                    IconAction(R.drawable.ic_back_skip, pluralStringResource(R.plurals.back_by_seconds, settings.skipBackSeconds, settings.skipBackSeconds), { controller?.seekTo((state.positionMs - settings.skipBackSeconds * 1_000L).coerceAtLeast(0)) }, enabled = controller != null && state.ready, seconds = settings.skipBackSeconds)
-                    IconAction(if (state.playing) R.drawable.ic_pause else R.drawable.ic_play, stringResource(if (state.playing) R.string.pause else R.string.play), ::toggle, enabled = controller != null, prominent = true)
-                    IconAction(R.drawable.ic_forward_skip, pluralStringResource(R.plurals.forward_by_seconds, settings.skipForwardSeconds, settings.skipForwardSeconds), { controller?.seekTo(forwardPosition(state.positionMs, settings.skipForwardSeconds, state.durationMs)) }, enabled = controller != null && state.ready, seconds = settings.skipForwardSeconds)
-                    IconAction(R.drawable.ic_next, stringResource(R.string.next_chapter), { seekChapter(currentChapter + 1) }, enabled = controller != null && state.ready && currentChapter >= 0 && currentChapter < chapters.lastIndex)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(mediaTime(elapsed))
+                    Text(range?.let { "−" + mediaTime((it - elapsed).coerceAtLeast(0)) }
+                        ?: stringResource(R.string.unknown_duration))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            },
+            transport = { sizes ->
+                val previous = @Composable {
+                    IconAction(R.drawable.ic_previous, stringResource(R.string.previous_chapter), { seekChapter(currentChapter - 1) }, enabled = controller != null && state.ready && currentChapter > 0, targetSize = sizes.secondary)
+                }
+                val next = @Composable {
+                    IconAction(R.drawable.ic_next, stringResource(R.string.next_chapter), { seekChapter(currentChapter + 1) }, enabled = controller != null && state.ready && currentChapter >= 0 && currentChapter < chapters.lastIndex, targetSize = sizes.secondary)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (!sizes.split) previous()
+                    IconAction(R.drawable.ic_back_skip, pluralStringResource(R.plurals.back_by_seconds, settings.skipBackSeconds, settings.skipBackSeconds), { scope.launch { if (controller?.timedSkip(state.bookId, false) != true) onError(R.string.playback_failed) } }, enabled = controller != null && state.ready, seconds = settings.skipBackSeconds, targetSize = sizes.skip)
+                    IconAction(if (state.playbackRequested) R.drawable.ic_pause else R.drawable.ic_play, stringResource(if (state.playbackRequested) R.string.pause else R.string.play), ::toggle, enabled = controller != null, prominent = true, targetSize = sizes.play)
+                    IconAction(R.drawable.ic_forward_skip, pluralStringResource(R.plurals.forward_by_seconds, settings.skipForwardSeconds, settings.skipForwardSeconds), { scope.launch { if (controller?.timedSkip(state.bookId, true) != true) onError(R.string.playback_failed) } }, enabled = controller != null && state.ready, seconds = settings.skipForwardSeconds, targetSize = sizes.skip)
+                    if (!sizes.split) next()
+                }
+                if (sizes.split) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        previous()
+                        next()
+                    }
+                }
+            },
+            utilities = { size ->
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     IconAction(R.drawable.ic_sleep, stringResource(R.string.sleep_timer), { sleepOpen = true }, enabled = controller != null && state.trackId != null,
-                        state = stringResource(if (state.sleepActive) R.string.sleep_active else R.string.sleep_inactive), active = state.sleepActive)
+                        state = stringResource(if (state.sleepActive) R.string.sleep_active else R.string.sleep_inactive), active = state.sleepActive, targetSize = size)
                     val speedLabel = stringResource(R.string.speed)
                     val speedValue = stringResource(R.string.speed_value, state.speed)
                     TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                         tooltip = { PlainTooltip { Text(stringResource(R.string.action_state, speedLabel, speedValue)) } }, state = rememberTooltipState()) {
                         TextButton(onClick = { speedOpen = true }, enabled = controller != null && state.trackId != null,
-                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = speedLabel; stateDescription = speedValue }) { Text(speedValue) }
+                            modifier = Modifier.heightIn(min = size).semantics { contentDescription = speedLabel; stateDescription = speedValue }) { Text(speedValue) }
                     }
                     IconAction(R.drawable.ic_bookmark, stringResource(R.string.add_bookmark), {
                         val bookId = state.bookId; val trackId = state.trackId
@@ -165,16 +187,11 @@ internal fun PlayerScreen(details: BookDetails?, playback: PlaybackConnection, d
                             bookmarkDraftBook = bookId
                             bookmarkOpen = true
                         }
-                    }, enabled = state.bookId != null && state.trackId != null && state.ready)
-                    IconAction(R.drawable.ic_chapters, stringResource(R.string.chapters), { chaptersOpen = true }, enabled = chapters.isNotEmpty())
+                    }, enabled = state.bookId != null && state.trackId != null && state.ready, targetSize = size)
+                    IconAction(R.drawable.ic_chapters, stringResource(R.string.chapters), { chaptersOpen = true }, enabled = chapters.isNotEmpty(), targetSize = size)
                 }
-                if (state.failed || state.saveFailed) {
-                    Text(stringResource(if (state.saveFailed) R.string.progress_save_failed else R.string.playback_failed), color = MaterialTheme.colorScheme.error)
-                    if (state.failed) TextButton(onClick={ scope.launch { if (state.bookId==null || controller?.loadBook(state.bookId)!=true) onError(R.string.playback_failed) } }) { Text(stringResource(R.string.retry_audio)) }
-                    if (state.saveFailed) TextButton(onClick = { scope.launch { if (controller?.command(PlaybackService.RETRY_SAVE) != true) onError(R.string.progress_save_failed) } }) { Text(stringResource(R.string.retry)) }
-                }
-            }
-        }
+            },
+        )
     }
     val bookmarkDraft = bookmarkDrafts[bookmarkDraftBook]
     if (bookmarkOpen && bookmarkDraft != null) {
@@ -235,6 +252,18 @@ internal fun PlayerScreen(details: BookDetails?, playback: PlaybackConnection, d
             title = stringResource(R.string.sleep_timer),
             content = {
                 Column(Modifier.fillMaxWidth()) {
+                    if (state.sleepActive) {
+                        val deadline = state.sleepDeadline
+                        val now by produceState(android.os.SystemClock.elapsedRealtime(), deadline) {
+                            while (deadline > value) {
+                                kotlinx.coroutines.delay(1000)
+                                value = android.os.SystemClock.elapsedRealtime()
+                            }
+                        }
+                        Text(if (deadline > 0) stringResource(R.string.sleep_remaining,
+                            mediaTime((deadline - now).coerceAtLeast(0) + 999))
+                            else stringResource(R.string.sleep_chapter_active), Modifier.fillMaxWidth())
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(15, 30, 45, 60).forEach { minutes ->
                         TextButton(onClick = {
@@ -311,15 +340,9 @@ internal fun PlayerScreen(details: BookDetails?, playback: PlaybackConnection, d
         tracks.associate { it.track.id to it.asset.durationMs }, state.ready && controller != null,
         onDismiss = { chaptersOpen = false }, onSelect = { seekChapterCommand(chapters.indexOf(it)) }) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            IconAction(R.drawable.ic_back_skip, pluralStringResource(R.plurals.back_by_seconds, settings.skipBackSeconds, settings.skipBackSeconds), { controller?.seekTo((state.positionMs - settings.skipBackSeconds * 1_000L).coerceAtLeast(0)) }, enabled = state.ready && controller != null, seconds = settings.skipBackSeconds)
-            IconAction(if (state.playing) R.drawable.ic_pause else R.drawable.ic_play, stringResource(if (state.playing) R.string.pause else R.string.play), ::toggle, enabled = controller != null)
-            IconAction(R.drawable.ic_forward_skip, pluralStringResource(R.plurals.forward_by_seconds, settings.skipForwardSeconds, settings.skipForwardSeconds), { controller?.seekTo(forwardPosition(state.positionMs, settings.skipForwardSeconds, state.durationMs)) }, enabled = state.ready && controller != null, seconds = settings.skipForwardSeconds)
+            IconAction(R.drawable.ic_back_skip, pluralStringResource(R.plurals.back_by_seconds, settings.skipBackSeconds, settings.skipBackSeconds), { scope.launch { if (controller?.timedSkip(state.bookId, false) != true) onError(R.string.playback_failed) } }, enabled = state.ready && controller != null, seconds = settings.skipBackSeconds)
+            IconAction(if (state.playbackRequested) R.drawable.ic_pause else R.drawable.ic_play, stringResource(if (state.playbackRequested) R.string.pause else R.string.play), ::toggle, enabled = controller != null)
+            IconAction(R.drawable.ic_forward_skip, pluralStringResource(R.plurals.forward_by_seconds, settings.skipForwardSeconds, settings.skipForwardSeconds), { scope.launch { if (controller?.timedSkip(state.bookId, true) != true) onError(R.string.playback_failed) } }, enabled = state.ready && controller != null, seconds = settings.skipForwardSeconds)
         }
     }
-}
-
-private fun forwardPosition(position: Long, seconds: Int, duration: Long?): Long {
-    val amount = seconds.toLong().coerceAtLeast(0) * 1_000L
-    return (if (position > Long.MAX_VALUE - amount) Long.MAX_VALUE else position + amount)
-        .coerceAtMost(duration ?: Long.MAX_VALUE)
 }

@@ -140,9 +140,15 @@ class InspectionService : Service() {
         }
         require(hasAudio)
         val metadata = metadataBuilder.build()
-        val bookFields = credits.build().let { it.copy(description = plainDescription(it.description)) }
-        val chapters = normalizeChapters(rawChapters, duration)
+        val bookFields = credits.build().let { it.copy(
+            description = plainDescription(it.description),
+            trackTotal = it.trackTotal ?: metadata.totalTrackCount?.takeIf { n -> n in 1..100_000 },
+            discTotal = it.discTotal ?: metadata.totalDiscCount?.takeIf { n -> n in 1..100_000 },
+            discNumber = it.discNumber ?: metadata.discNumber?.takeIf { n -> n in 1..100_000 }
+        ) }
+        val chapters = normalizeChapters(rawChapters, duration).ifEmpty { credits.xiph.chapters(duration) }
         return Bundle().apply {
+            putString(ALTERNATIVE_NARRATOR, credits.alternativeNarrator())
             putString(TITLE, normalizeField(metadata.title))
             putStringArrayList(BOOK_FIELDS, ArrayList(bookFields.fields().map { it.orEmpty() }))
             putString(AUDIO_MIME, mime)
@@ -198,6 +204,7 @@ internal const val REQUEST = 1
 internal const val RESULT = 2
 internal const val FAILED = 3
 internal const val FD = "fd"
+internal const val ALTERNATIVE_NARRATOR = "alternativeNarrator"
 internal const val TITLE = "title"
 internal const val BOOK_FIELDS = "book_fields"
 internal const val DURATION = "duration"

@@ -1,0 +1,19 @@
+<resources>
+    <string name="refresh_book_details">Refresh book details</string>
+    <string name="catalog_subtitle">Subtitle</string>
+    <string name="catalog_language">Language</string>
+    <string name="catalog_abridgement">Abridgement</string>
+    <string name="catalog_abridged">Abridged</string>
+    <string name="catalog_unabridged">Unabridged</string>
+    <string name="catalog_original">Original publication</string>
+    <string name="catalog_isbn10">ISBN-10</string>
+    <string name="catalog_isbn13">ISBN-13</string>
+    <string name="catalog_asin">ASIN</string>
+    <string name="catalog_copyright">Copyright</string>
+    <string name="catalog_tracks">Tagged track count</string>
+    <string name="catalog_disc_tracks">Tagged track count for disc %1$d</string>
+    <string name="catalog_discs">Tagged disc count</string>
+    <string name="catalog_unknown">Unknown</string>
+    <string name="catalog_match_any">Match any selected option</string>
+    <string name="catalog_find">Find an option</string>
+</resources>

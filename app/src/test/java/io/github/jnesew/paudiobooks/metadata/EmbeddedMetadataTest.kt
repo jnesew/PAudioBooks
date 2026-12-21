@@ -9,6 +9,27 @@ import org.junit.Test
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class EmbeddedMetadataTest {
+    @Test fun catalogNormalizationAndAmbiguity() {
+        for (value in listOf("English", "ENG", "en-GB", "en_US")) assertEquals("en", languageCode(value))
+        assertEquals("fi", languageCode("suomi"))
+        assertEquals("sv", languageCode("swe"))
+        assertNull(languageCode("und"))
+        assertEquals("080442957X", normalizedIsbn("ISBN-10: 0-8044-2957-x"))
+        assertEquals("9780306406157", normalizedIsbn("978-0-306-40615-7"))
+        assertNull(normalizedIsbn("9780306406158"))
+        assertNull(normalizedIsbn("0804429572"))
+        val c = EmbeddedMetadataCollector()
+        for ((key, value) in listOf("DATE" to "2001", "ORIGINALDATE" to "1999", "YEAR" to "2000",
+            "ASIN" to "invalid", "ABRIDGED" to "unknown", "TOTALTRACKS" to "-1")) c.accept(VorbisComment(key, value))
+        assertNull(c.build().catalog)
+        assertNull(c.build().trackTotal)
+        c.accept(VorbisComment("UNABRIDGED", "0"))
+        c.accept(VorbisComment("LANGUAGE", "en"))
+        val first = c.build()
+        val second = BookMetadata(catalog = Catalog(language="fr", abridgement="abridged"))
+        assertEquals(Catalog(abridgement="abridged"), agreedBookMetadata(listOf(first, second)).catalog)
+    }
+
     @Test fun explicitRolesWinRegardlessOfEntryOrder() {
         val entries = listOf(VorbisComment("COMPOSER", "Composer"), VorbisComment("PERFORMER", "Reader"),
             VorbisComment("NARRATOR", "Explicit narrator"), VorbisComment("ARTIST", "Artist"),
@@ -41,9 +62,44 @@ class EmbeddedMetadataTest {
         c.accept(VorbisComment("ARTIST", "Ánne")); c.accept(VorbisComment("NARRATOR", "Two"))
         c.accept(VorbisComment("NARRATOR", "One")); c.accept(VorbisComment("NARRATOR", "Two"))
         c.accept(TextInformationFrame("TXXX", "TRANSLATOR", listOf("T2", "T1")))
-        assertEquals("Doe, Jane, Zulu, Ánne", c.build().author)
-        assertEquals("One, Two", c.build().narrator); assertEquals("T1, T2", c.build().translator)
+        assertEquals("Zulu, Doe, Jane, Ánne", c.build().author)
+        assertEquals("Two, One", c.build().narrator); assertEquals("T2, T1", c.build().translator)
     }
+    @Test fun artistPhrasesAndAlternativeReadersRespectExplicitRoles() {
+        val c = EmbeddedMetadataCollector()
+        c.accept(VorbisComment("ARTIST", "Jane Doe narrated by Ada Reed"))
+        c.accept(VorbisComment("ALBUMARTIST", "Other"))
+        assertEquals("Jane Doe", c.build().author)
+        assertEquals("Ada Reed", c.build().narrator)
+        assertNull(c.alternativeNarrator())
+        c.accept(VorbisComment("NARRATOR", "Explicit"))
+        assertEquals("Explicit", c.build().narrator)
+        val release = EmbeddedMetadataCollector()
+        release.accept(VorbisComment("ALBUMARTIST", "Jane Doe read by Ada Reed"))
+        assertEquals("Jane Doe", release.build().author)
+        assertEquals("Ada Reed", release.build().narrator)
+        assertNull(release.alternativeNarrator())
+        val ambiguous = EmbeddedMetadataCollector()
+        ambiguous.accept(VorbisComment("ARTIST", "A read by B read by C"))
+        assertEquals("A read by B read by C", ambiguous.build().author)
+        assertNull(ambiguous.build().narrator)
+    }
+
+    @Test fun chapterCommentsRejectBadTimesConflictsAndUnpairedNames() {
+        val x = XiphChapters()
+        x.accept("chapter000name", "Intro")
+        x.accept("CHAPTER000", "00:00:00.1")
+        x.accept("CHAPTER002", "00:60:00.000")
+        x.accept("CHAPTER003", "00:00:60.000")
+        x.accept("CHAPTER004", "00:00:03")
+        x.accept("CHAPTER004", "00:00:05")
+        x.accept("CHAPTER005", "00:00:10.000")
+        x.accept("CHAPTER006NAME", "Orphan")
+        x.accept("CHAPTER999", "00:00:02.345678")
+        assertEquals(listOf(InspectedChapter(100, 2345, "Intro"), InspectedChapter(2345, 10000, null)),
+            x.chapters(10000))
+    }
+
     @Test fun actualRolePairsAreRecognizedWithoutGuessingOtherRoles() {
         val c = EmbeddedMetadataCollector()
         c.accept(TextInformationFrame("TIPL", null, listOf("translator", "Translation", "narrator", "Reader", "producer", "Other", "unpaired")))
@@ -52,6 +108,15 @@ class EmbeddedMetadataTest {
         assertEquals("Reader", c.build().narrator); assertEquals("Translation", c.build().translator)
         assertNull(c.build().author)
     }
+    @Test fun repeatedGenresAgreeAcrossDifferentTagOrders() {
+        val tracks = listOf(listOf("Drama", "Action"), listOf("Action", "Drama")).map { values ->
+            val collector = EmbeddedMetadataCollector()
+            values.forEach { collector.accept(VorbisComment("GENRE", it)) }
+            collector.build()
+        }
+        assertEquals("Action, Drama", agreedBookMetadata(tracks).genre)
+    }
+
     @Test fun catalogValuesKeepRawDatesAndInertDescription() {
         val c = EmbeddedMetadataCollector()
         listOf("ALBUM" to "Book", "GENRE" to "Fiction", "PUBLISHER" to "Publisher",

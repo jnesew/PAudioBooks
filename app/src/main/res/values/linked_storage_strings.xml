@@ -1,18 +1,25 @@
 <resources>
+    <string name="verify_batch_help">Verify these books before exporting. This reads their full audio files and pauses any listed book that is playing. When finished, choose Export progress again.</string>
+    <string name="transfer_position">File %1$d at %2$s</string>
+    <string name="transfer_summary">%1$s · Bookmarks: %2$d · Edited fields: %3$d</string>
+    <string name="audio_verified">Audio verified</string>
+    <string name="audio_unverified">Audio not yet verified</string>
+    <string name="sleep_remaining">Timer remaining: %1$s</string>
+    <string name="sleep_chapter_active">Timer set for the end of the chapter</string>
     <string name="link_explanation">Books play from this location. Keep the files available.</string>
     <string name="linked_audio">Linked audio</string>
     <string name="link_failed">Could not read these files. Check that they are available, then try again.</string>
     <string name="link_nonseekable">These files cannot be played from this location. Move them to a folder on your device, then select them again.</string>
     <string name="link_grant_failed">Could not keep access to these files. Choose a folder on your device and try again.</string>
-    <string name="link_metadata_pending">Some book details are missing. You can try Read metadata in Audio files.</string>
-    <string name="verify_audio">Verify audio identity</string>
-    <string name="verify_audio_explanation">Read all linked audio to enable matching for progress transfer and reconnecting a moved file. This can take time. Playback will pause. Sources are never changed.</string>
+    <string name="link_metadata_pending">Some book details are missing. Try reading them again.</string>
+    <string name="verify_audio">Verify audio</string>
+    <string name="verify_audio_explanation">Check the original audio so the app can match this book when you restore progress or reconnect a moved file. If this book is playing, it will pause.</string>
     <string name="verifying_audio">Verifying audio</string>
     <string name="source_bytes_read">%1$s read</string>
     <string name="source_work_files">Files: %1$d of %2$d</string>
-    <string name="source_work_complete">Audio identity verified</string>
+    <string name="source_work_complete">Audio verified</string>
     <string name="reconnect_audio">Reconnect audio</string>
-    <string name="reconnect_explanation">Select the original audio files. Their full contents must match the previously verified audio. Progress, notes, and edits are kept. Files that were never verified cannot be matched to a new location after the original is lost.</string>
+    <string name="reconnect_explanation">Select the original files to renew access. Files at a new location must match the previously verified audio. Progress, notes, and edits are kept. Files that were never verified cannot be matched to a new location after the original is lost.</string>
     <string name="unverified_audio">Verify the original linked audio before matching it to another location. If the original is gone, keep this entry for its notes and add the new audio separately.</string>
     <string name="remove_linked_explanation">Remove this book, its progress, bookmarks, and notes? The linked source files will remain untouched.</string>
     <string name="transfer_needs_verification">Verify audio in Audio files before exporting or matching progress. This reads the full audio files.</string>
@@ -36,10 +43,11 @@
     <string name="add_files">Add files</string>
     <string name="audio_unchecked">Audio availability not checked</string>
     <string name="retry_audio">Try audio again</string>
-    <string name="read_metadata">Read metadata</string>
-    <string name="read_metadata_explanation">Read the audio files for missing covers, chapters, and book details. If this book is in the player, playback will pause. Your progress, bookmarks, and edits are kept.</string>
+    <string name="read_metadata">Read book details</string>
+    <string name="read_metadata_explanation">Read tags again and fill missing covers and chapters. If this book is in the player, playback will pause. Your progress, bookmarks, and edits are kept.</string>
     <string name="metadata_read_complete">Book details checked</string>
     <string name="read_metadata_failed">Could not read all the book details. Check that the files are available, then try again. Your progress, bookmarks, and edits are kept.</string>
-    <plurals name="metadata_still_pending"><item quantity="one">Book details are incomplete for %1$d file. You can keep listening.</item><item quantity="other">Book details are incomplete for %1$d files. You can keep listening.</item></plurals>
+    <plurals name="metadata_still_pending"><item quantity="one">Book details are incomplete for %1$d file. Run the check again to continue.</item><item quantity="other">Book details are incomplete for %1$d files. Run the check again to continue.</item></plurals>
     <string name="source_permission_capacity">Too many separate locations. Choose a shared parent folder or fewer files.</string>
+    <string name="reconnect_audio_mismatch">These files do not match this book. Choose the original audio files.</string>
 </resources>

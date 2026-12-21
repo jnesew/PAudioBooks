@@ -1,4 +1,6 @@
 <resources>
+    <string name="album_artist_narrator">Use album artist %1$s as narrator</string>
+    <string name="album_artist_instead">Use album artist %1$s as narrator instead of composer %2$s</string>
     <!-- D01: Folder grouping choices -->
     <string name="grouping_options">Folder structure</string>
     <string name="grouping_disc_single_book">Single book with disc folders</string>

@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,11 +32,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun LibraryPage(books: List<BookSummary>, modifier: Modifier, activeBookId: String?, onAdd: () -> Unit, onBook: (String) -> Unit, onContinue: (String) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
+internal fun LibraryPage(books: List<BookSummary>, modifier: Modifier, activeBookId: String?,
+    scroll: androidx.compose.foundation.lazy.LazyListState, columns: Int,
+    query: String, searchOpen: Boolean, onQuery: (String) -> Unit, onToggleSearch: () -> Unit,
+    onAdd: () -> Unit, onBook: (String) -> Unit, onContinue: (String) -> Unit) {
     val app = LocalContext.current.applicationContext as AudiobookApplication
-    val recent = books.filter { it.progress != null && !it.progress.finished }.maxByOrNull { it.progress!!.updatedAt }
+    val recent = if (activeBookId == null && !searchOpen) continueBook(books) else null
     val recentDetails by produceState<BookDetails?>(null, recent?.book?.id) {
         value = null
         recent?.book?.id?.let { id -> app.repository.observeBookDetails(id).catch { }.collect { value = it } }
@@ -54,24 +56,28 @@ internal fun LibraryPage(books: List<BookSummary>, modifier: Modifier, activeBoo
     val base = remember(books, query, filter, sort) {
         filterBooks(books, query, filter, sort)
     }
-    val genres = librarySettings.genres
-    val authors = librarySettings.authors
-    val selectedCount = genres.size + authors.size
-    val shown = remember(base, genres, authors) { filterBookFacets(base, genres, authors) }
+    val selection = FacetSelection(librarySettings.genres, librarySettings.authors,
+        librarySettings.languages, librarySettings.abridgements)
+    val selectedCount = LibraryFacet.entries.sumOf { selection[it].size }
+    val shown = remember(base, selection) { filterBookFacets(base, selection) }
     if (filtersOpen) {
-        val genreOptions = remember(books, base, genres, authors) { libraryFacetOptions(books, base, LibraryFacet.GENRE, genres, authors) }
-        val authorOptions = remember(books, base, genres, authors) { libraryFacetOptions(books, base, LibraryFacet.AUTHOR, genres, authors) }
-        LibraryFilterSheet(genres, authors, genreOptions, authorOptions, shown.size, { filtersOpen = false },
-            { field, key -> saveFilters { settings.toggleLibraryFacet(field == LibraryFacet.GENRE, key) } },
+        val options = remember(books, base, selection) {
+            LibraryFacet.entries.filter { field ->
+                field == LibraryFacet.GENRE || field == LibraryFacet.AUTHOR || selection[field].isNotEmpty() ||
+                    books.any { it.facetValues(field).any { value -> value != null } }
+            }.associateWith { libraryFacetOptions(books, base, it, selection) }
+        }
+        LibraryFilterSheet(selection, options, shown.size, { filtersOpen = false },
+            { field, key -> saveFilters { settings.toggleLibraryFacet(field, key) } },
             { saveFilters { settings.setLibraryFacets(emptySet(), emptySet()) } })
     }
     if (filterError) AlertDialog(onDismissRequest = { filterError = false }, title = { Text(stringResource(R.string.settings_error)) },
         text = { Text(stringResource(R.string.settings_write_error)) },
         confirmButton = { TextButton(onClick = { filterError = false }) { Text(stringResource(R.string.ok)) } })
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.library), Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
-            if (books.isNotEmpty()) IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) { Icon(Icons.Default.Search, stringResource(R.string.search_books)) }
+            if (books.isNotEmpty()) IconButton(onClick = onToggleSearch) { Icon(Icons.Default.Search, stringResource(R.string.search_books)) }
             IconButton(onClick = onAdd) { Icon(Icons.Default.Add, stringResource(R.string.add_books)) }
         } }
         if (books.isEmpty()) {
@@ -96,28 +102,49 @@ internal fun LibraryPage(books: List<BookSummary>, modifier: Modifier, activeBoo
                     }
                 }
             } }
-            if (searchOpen) item { OutlinedTextField(query, { query = it.take(512) }, label = { Text(stringResource(R.string.search_books)) }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+            if (searchOpen) item { OutlinedTextField(query, { onQuery(it.take(512)) }, label = { Text(stringResource(R.string.search_books)) }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
             item { FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box {
                     IconAction(R.drawable.ic_sort, stringResource(R.string.sort_books), { sorting = true })
                     DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
-                        BookSort.entries.forEach { item -> DropdownMenuItem(text = { Text(stringResource(when (item) { BookSort.RECENT -> R.string.sort_recent; BookSort.TITLE -> R.string.book_title; BookSort.AUTHOR -> R.string.book_author; BookSort.ADDED -> R.string.sort_added })) }, onClick = { scope.launch { settings.setLibrarySort(item.name) }; sorting = false }) }
+                        BookSort.entries.forEach { item ->
+                            val current = item == sort
+                            DropdownMenuItem(
+                                text = {
+                                    Text(stringResource(when (item) {
+                                        BookSort.RECENT -> R.string.sort_recent
+                                        BookSort.TITLE -> R.string.book_title
+                                        BookSort.AUTHOR -> R.string.book_author
+                                        BookSort.ADDED -> R.string.sort_added
+                                    }))
+                                },
+                                modifier = Modifier.semantics { selected = current },
+                                trailingIcon = {
+                                    if (current) Icon(Icons.Default.Check, contentDescription = null)
+                                    else Spacer(Modifier.size(24.dp))
+                                },
+                                onClick = {
+                                    saveFilters { settings.setLibrarySort(item.name) }
+                                    sorting = false
+                                }
+                            )
+                        }
                     }
                 }
                 IconAction(if (librarySettings.grid) R.drawable.ic_list else R.drawable.ic_grid,
                     stringResource(if (librarySettings.grid) R.string.list_view else R.string.grid_view),
-                    { scope.launch { settings.setLibraryGrid(!librarySettings.grid) } })
+                    { saveFilters { settings.setLibraryGrid(!librarySettings.grid) } })
                 LibraryFiltersButton(selectedCount) { filtersOpen = true }
             } }
             item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BookFilter.entries.forEach { item -> FilterChip(selected = item == filter, onClick = { scope.launch { settings.setLibraryFilter(item.name) } }, label = {
+                BookFilter.entries.forEach { item -> FilterChip(selected = item == filter, onClick = { saveFilters { settings.setLibraryFilter(item.name) } }, label = {
                     Text(stringResource(when (item) { BookFilter.ALL -> R.string.all_books; BookFilter.IN_PROGRESS -> R.string.library_in_progress; BookFilter.UNPLAYED -> R.string.unplayed; BookFilter.FINISHED -> R.string.finished }))
                 }) }
             } }
             if (selectedCount > 0) item { Text(pluralStringResource(R.plurals.library_book_count, shown.size, shown.size)) }
             if (shown.isEmpty()) item { Text(stringResource(R.string.no_matches)) }
             if (librarySettings.grid) {
-                items(shown.chunked(2)) { row ->
+                items(shown.chunked(columns)) { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         row.forEach { summary ->
                             Column(Modifier.weight(1f).clickable { onBook(summary.book.id) }.padding(vertical = 4.dp)) {
@@ -128,7 +155,7 @@ internal fun LibraryPage(books: List<BookSummary>, modifier: Modifier, activeBoo
                                 LibraryProgress(summary)
                             }
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             } else items(shown, key = { it.book.id }) { summary ->

@@ -15,8 +15,10 @@ enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 data class PlaybackSettings(val skipBackSeconds: Int = 10, val skipForwardSeconds: Int = 30,
     val smartRewind: Boolean = false, val showLockScreenDetails: Boolean = true,
     val defaultSpeed: Float = PlaybackSpeed.DEFAULT_SPEED)
+enum class LibraryFacet { GENRE, AUTHOR, LANGUAGE, ABRIDGEMENT }
 data class LibrarySettings(val sort: String = "RECENT", val filter: String = "ALL", val grid: Boolean = false,
-    val genres: Set<String> = emptySet(), val authors: Set<String> = emptySet())
+    val genres: Set<String> = emptySet(), val authors: Set<String> = emptySet(),
+    val languages: Set<String> = emptySet(), val abridgements: Set<String> = emptySet())
 class SettingsRepository(private val context: Context) {
     private val key = stringPreferencesKey("theme")
     val theme = context.preferences.data.map { preferences ->
@@ -28,23 +30,37 @@ class SettingsRepository(private val context: Context) {
     private val libraryGridKey = booleanPreferencesKey("library_grid")
     private val libraryGenresKey = stringSetPreferencesKey("library_genres")
     private val libraryAuthorsKey = stringSetPreferencesKey("library_authors")
+    private val languagesKey = stringSetPreferencesKey("library_languages")
+    private val abridgementsKey = stringSetPreferencesKey("library_abridgements")
     val library = context.preferences.data.map { prefs -> LibrarySettings(
         prefs[librarySortKey] ?: "RECENT", prefs[libraryFilterKey] ?: "ALL", prefs[libraryGridKey] ?: false,
-        prefs[libraryGenresKey].orEmpty(), prefs[libraryAuthorsKey].orEmpty()) }
+        prefs[libraryGenresKey].orEmpty(), prefs[libraryAuthorsKey].orEmpty(),
+        prefs[languagesKey].orEmpty(), prefs[abridgementsKey].orEmpty()) }
     suspend fun setLibrarySort(value: String) { context.preferences.edit { it[librarySortKey] = value } }
     suspend fun setLibraryFilter(value: String) { context.preferences.edit { it[libraryFilterKey] = value } }
     suspend fun setLibraryGrid(value: Boolean) { context.preferences.edit { it[libraryGridKey] = value } }
-    suspend fun toggleLibraryFacet(genre: Boolean, value: String) {
+    suspend fun toggleLibraryFacet(field: LibraryFacet, value: String) {
         require(value.length in 1..8198)
-        val key = if (genre) libraryGenresKey else libraryAuthorsKey
+        val key = when (field) {
+            LibraryFacet.GENRE -> libraryGenresKey
+            LibraryFacet.AUTHOR -> libraryAuthorsKey
+            LibraryFacet.LANGUAGE -> languagesKey
+            LibraryFacet.ABRIDGEMENT -> abridgementsKey
+        }
         context.preferences.edit { prefs ->
             val old = prefs[key].orEmpty()
             prefs[key] = if (value in old) old - value else old + value
         }
     }
-    suspend fun setLibraryFacets(genres: Set<String>, authors: Set<String>) {
-        require((genres + authors).all { it.length in 1..8198 })
-        context.preferences.edit { it[libraryGenresKey] = genres; it[libraryAuthorsKey] = authors }
+    suspend fun setLibraryFacets(genres: Set<String>, authors: Set<String>,
+        languages: Set<String> = emptySet(), abridgements: Set<String> = emptySet()) {
+        require((genres + authors + languages + abridgements).all { it.length in 1..8198 })
+        context.preferences.edit {
+            it[libraryGenresKey] = genres
+            it[libraryAuthorsKey] = authors
+            it[languagesKey] = languages
+            it[abridgementsKey] = abridgements
+        }
     }
     private val skipBackKey = intPreferencesKey("skip_back_seconds")
     private val skipForwardKey = intPreferencesKey("skip_forward_seconds")

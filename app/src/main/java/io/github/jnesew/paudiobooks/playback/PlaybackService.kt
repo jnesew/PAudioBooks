@@ -61,6 +61,8 @@ class PlaybackService : MediaSessionService() {
         const val SET_SPEED = "io.github.jnesew.paudiobooks.SET_SPEED"
         const val SPEED = "speed"
         const val SET_SLEEP_TIMER = "io.github.jnesew.paudiobooks.SET_SLEEP_TIMER"
+        const val TIMED_SKIP = "io.github.jnesew.paudiobooks.TIMED_SKIP"
+        const val SKIP_FORWARD = "skip_forward"
         const val SLEEP_DURATION_MS = "sleep_duration_ms"
         const val SLEEP_END_CHAPTER = "sleep_end_chapter"
         const val CANCEL_SLEEP_TIMER = "io.github.jnesew.paudiobooks.CANCEL_SLEEP_TIMER"
@@ -73,6 +75,7 @@ class PlaybackService : MediaSessionService() {
         const val RETRY_SAVE = "io.github.jnesew.paudiobooks.RETRY_SAVE"
         const val SAVE_FAILED = "save_failed"
         const val UNDO_AVAILABLE = "undo_available"
+        const val SLEEP_DEADLINE = "sleep_deadline"
         const val SLEEP_ACTIVE = "sleep_active"
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -89,6 +92,7 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var destroyed = false
     private var switching = false
     private var checkpointJob: Job? = null
+    private var sleepDeadline = 0L
     private var sleepJob: Job? = null
     private var idleJob: Job? = null
     private var sleepChapterTarget: Pair<Int, Long>? = null
@@ -158,6 +162,11 @@ class PlaybackService : MediaSessionService() {
         }
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady && book?.id?.let(coordinator::isBookFailed) == true) {
+                    player.pause()
+                    publishSessionState()
+                    return
+                }
                 if (switching || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) return
                 if (!playWhenReady) {
                     userPausedAt = SystemClock.elapsedRealtime()
@@ -201,13 +210,14 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState==Player.STATE_READY) cacheLinkedDuration()
-                if (!switching && playbackState == Player.STATE_ENDED && player.playWhenReady &&
-                    Completion.playedAfterSeek(lastSeek, TrackPosition(player.currentMediaItemIndex, player.currentPosition),
-                        player.duration.takeIf { it >= 0 })) {
-                    sleepChapterTarget = null
-                    sleepJob?.cancel(); sleepJob = null
-                    finished = true
-                    checkpoint()
+                if (!switching && playbackState == Player.STATE_ENDED) {
+                    clearSleepTimer()
+                    if (player.playWhenReady &&
+                        Completion.playedAfterSeek(lastSeek, TrackPosition(player.currentMediaItemIndex, player.currentPosition),
+                            player.duration.takeIf { it >= 0 })) {
+                        finished = true
+                        checkpoint()
+                    }
                 }
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -235,6 +245,10 @@ class PlaybackService : MediaSessionService() {
                 gate.reset(player.currentPosition, SystemClock.elapsedRealtime())
                 checkpoint()
             }
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+                    events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) checkIdleTimeout()
+            }
             override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) { if (!switching) checkpoint() }
         })
     }
@@ -245,39 +259,45 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!player.isPlaying) {
-            // Asynchronous intentional shutdown when paused and task is swiped away.
-            // Do not invoke super.onTaskRemoved(rootIntent) here because the default
-            // MediaSessionService implementation immediately calls stopSelf(), which would
-            // terminate the service before the off-main progress persistence can complete.
-            val snapshot = checkpoint()
-            val initialGeneration = loadGeneration
-            scope.launch {
-                if (snapshot != null) {
-                    runCatching {
-                        withContext(Dispatchers.IO) {
-                            awaitSave(snapshot).get(PlaybackPolicy.SHUTDOWN_FLUSH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                        }
+        // A Recents swipe ends the listening session, even during buffering or
+        // transient audio-focus loss. Home and screen lock don't reach this callback.
+        player.pause()
+        clearSleepTimer()
+        cancelIdleTimeout()
+        val snapshot = checkpoint()
+        val initialGeneration = loadGeneration
+        val existingUi = session.connectedControllers.filter(::isUiController).toSet()
+        scope.launch {
+            if (snapshot != null) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        awaitSave(snapshot).get(PlaybackPolicy.SHUTDOWN_FLUSH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     }
-                    // Note: If timeout or I/O failure occurs, the bounded flush cannot
-                    // guarantee newest progress durability, but prevents service hang.
-                }
-                // Recheck relevant load/playback state before stopping so that a new
-                // book load, playback resumption, or active UI controller connection
-                // during the asynchronous wait is not erroneously terminated.
-                val hasUi = session.connectedControllers.any { isUiController(it) }
-                if (PlaybackPolicy.shouldCompleteShutdown(
-                        isDestroyed = destroyed,
-                        isPlaying = player.isPlaying,
-                        loadGenerationUnchanged = (loadGeneration == initialGeneration),
-                        hasUiController = hasUi
-                    )) {
-                    stopSelf()
                 }
             }
-        } else {
-            super.onTaskRemoved(rootIntent)
+            if (PlaybackPolicy.shouldCompleteShutdown(
+                    isDestroyed = destroyed,
+                    isPlaying = hasPlaybackIntent(),
+                    loadGenerationUnchanged = loadGeneration == initialGeneration,
+                    hasUiController = session.connectedControllers.any { isUiController(it) && it !in existingUi }
+                )) {
+                // A background service can still be bound during the task teardown.
+                // Remove the notification and stopping/foreground state explicitly.
+                pauseAllPlayersAndStopSelf()
+            }
         }
+    }
+
+    private fun hasPlaybackIntent() = PlaybackPolicy.hasPlaybackIntent(
+        player.playWhenReady, player.playbackState == Player.STATE_IDLE,
+        player.playbackState == Player.STATE_ENDED
+    )
+
+    private fun clearSleepTimer() {
+        sleepJob?.cancel()
+        sleepJob = null
+        sleepChapterTarget = null
+        publishSessionState()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
@@ -309,6 +329,7 @@ class PlaybackService : MediaSessionService() {
                 sessionCommands.add(SessionCommand(SEEK_CHAPTER, Bundle.EMPTY))
                 sessionCommands.add(SessionCommand(SEEK_TRACK_POSITION, Bundle.EMPTY))
                 sessionCommands.add(SessionCommand(SEEK_BOOK_POSITION, Bundle.EMPTY))
+                sessionCommands.add(SessionCommand(TIMED_SKIP, Bundle.EMPTY))
                 sessionCommands.add(SessionCommand(SET_SLEEP_TIMER, Bundle.EMPTY))
                 sessionCommands.add(SessionCommand(CANCEL_SLEEP_TIMER, Bundle.EMPTY))
             }
@@ -360,6 +381,7 @@ class PlaybackService : MediaSessionService() {
                 if (target == null) {
                     sleepJob = scope.launch {
                         val deadline = SystemClock.elapsedRealtime() + duration
+                        sleepDeadline = deadline
                         delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
                         sleepJob = null
                         publishSessionState()
@@ -425,8 +447,7 @@ class PlaybackService : MediaSessionService() {
                 if (args.getString(BOOK_ID) != current.id || index < 0 || offset < 0 ||
                     current.tracks[index].durationMs?.let { offset > it } == true)
                     return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
-                seekTo(index, offset)
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                return seekAndSave(index, offset)
             }
             if (customCommand.customAction == SEEK_CHAPTER) {
                 val current = book ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
@@ -441,7 +462,22 @@ class PlaybackService : MediaSessionService() {
                 if (chapterId.isNullOrBlank() || matches.size != 1 || !Chapters.validate(spans, tracks))
                     return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
                 val (index, chapter) = matches.single()
-                seekTo(index, chapter.startMs)
+                return seekAndSave(index, chapter.startMs)
+            }
+            if (customCommand.customAction == TIMED_SKIP) {
+                val current = book ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+                if (args.getString(BOOK_ID) != current.id || !args.containsKey(SKIP_FORWARD))
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                val forward = args.getBoolean(SKIP_FORWARD)
+                val delta = if (forward) playbackSettings.skipForwardSeconds * 1_000L else -playbackSettings.skipBackSeconds * 1_000L
+                val index = player.currentMediaItemIndex
+                val spans = current.tracks.mapIndexed { i, t ->
+                    TrackSpan(t.id, if (i == index) player.duration.takeIf { it >= 0 } ?: t.durationMs else t.durationMs)
+                }
+                val start = TrackPosition(index, player.currentPosition)
+                val target = Timeline.skip(spans, start, delta)
+                    ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                if (target != start) seekTo(target.index, target.offsetMs)
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == SEEK_BOOK_POSITION) {
@@ -453,6 +489,11 @@ class PlaybackService : MediaSessionService() {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == PAUSE_AND_SAVE || customCommand.customAction == UNLOAD_AND_SAVE) {
+                // Source verification only checkpoints the book it is about to verify.
+                // Recheck identity on the player thread, not just in the UI snapshot.
+                val expectedBook = args.getString(BOOK_ID)
+                if (customCommand.customAction == PAUSE_AND_SAVE && expectedBook != null && book?.id != expectedBook)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 player.pause()
                 val snapshot = checkpoint()
                 if (customCommand.customAction == UNLOAD_AND_SAVE) {
@@ -549,6 +590,7 @@ class PlaybackService : MediaSessionService() {
                     player.pause()
                     sessionPlayer.setApprovedArtwork(null)
                     book = loaded
+                    publishSessionState()
                     approvedAssets = loaded.tracks.zip(files).associate { (track, file) -> track.assetId to file!! }
                     val items = loaded.tracks.map { track ->
                         MediaItem.Builder().setMediaId(track.id).setUri("paudio://asset/${track.assetId}")
@@ -596,6 +638,13 @@ class PlaybackService : MediaSessionService() {
             }
         }
     }
+    private fun seekAndSave(index: Int, positionMs: Long): ListenableFuture<SessionResult> {
+        seekTo(index, positionMs)
+        // The player exposes the new position synchronously, including no-op seeks.
+        val state = checkpoint()
+        return if (state != null && player.currentMediaItemIndex == index) awaitSave(state)
+        else Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+    }
     private fun seekTo(index: Int, positionMs: Long) {
         recordSeekRequest(index, positionMs)
         player.seekTo(index, positionMs)
@@ -618,6 +667,7 @@ class PlaybackService : MediaSessionService() {
         session.setSessionExtras(Bundle().apply {
             putBoolean(SAVE_FAILED, currentBookId != null && coordinator.isBookFailed(currentBookId))
             putBoolean(UNDO_AVAILABLE, seekHistory.isNotEmpty())
+            putLong(SLEEP_DEADLINE, if (sleepChapterTarget == null && sleepJob?.isActive == true) sleepDeadline else 0L)
             putBoolean(SLEEP_ACTIVE, sleepJob?.isActive == true || sleepChapterTarget != null)
         })
     }
@@ -710,7 +760,7 @@ class PlaybackService : MediaSessionService() {
         val hasUiController = session.connectedControllers.any {
             it != disconnecting && isUiController(it)
         }
-        if (!PlaybackPolicy.shouldScheduleIdleTimeout(hasUiController, player.isPlaying, book != null)) {
+        if (!PlaybackPolicy.shouldScheduleIdleTimeout(hasUiController, hasPlaybackIntent(), book != null)) {
             cancelIdleTimeout()
             return
         }
@@ -719,7 +769,7 @@ class PlaybackService : MediaSessionService() {
             idleJob = scope.launch {
                 delay(PlaybackPolicy.IDLE_TIMEOUT_MS)
                 if (destroyed || loadGeneration != startGeneration) return@launch
-                if (!player.isPlaying &&
+                if (!hasPlaybackIntent() &&
                     session.connectedControllers.none { isUiController(it) }) {
                     val snapshot = checkpoint()
                     val generation = loadGeneration
@@ -733,7 +783,7 @@ class PlaybackService : MediaSessionService() {
                     val hasUi = session.connectedControllers.any { isUiController(it) }
                     if (PlaybackPolicy.shouldCompleteShutdown(
                             isDestroyed = destroyed,
-                            isPlaying = player.isPlaying,
+                            isPlaying = hasPlaybackIntent(),
                             loadGenerationUnchanged = (loadGeneration == startGeneration && loadGeneration == generation),
                             hasUiController = hasUi
                         )) {

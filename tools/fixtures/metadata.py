@@ -2,6 +2,15 @@
 import struct
 
 
+CATALOG = {
+    "SUBTITLE": "Further Tales", "LANGUAGE": "English", "ABRIDGED": "false",
+    "ISBN-10": "0-306-40615-2", "ISBN-13": "978-0-306-40615-7", "ASIN": "B000TEST01",
+    "ORIGINAL_PUBLICATION_DATE": "1986-03", "COPYRIGHT": "Synthetic rights",
+    "ALBUMSORT": "Book, Shared", "ARTISTSORT": "Writer, Zoe",
+    "TRACKTOTAL": "12", "DISCTOTAL": "3",
+}
+
+
 def synchsafe(value):
     return bytes((value >> shift) & 127 for shift in (21, 14, 7, 0))
 
@@ -22,6 +31,15 @@ def id3_fixture(source, output, version, fallback=False, description="Synthetic 
               ("TDRC" if version == 4 else "TYER", ["2020-02" if version == 4 else "2020"]),
               ("TXXX", ["DESCRIPTION", description]),
               ("MVNM", ["Movement Series"]), ("MVIN", ["7"])]
+    fields += [("TIT3", ["Further Tales"]), ("TLAN", ["eng"]), ("TCOP", ["Synthetic rights"]),
+               ("TRCK", ["5/12"]), ("TPOS", ["2/3"])]
+    for key, value in CATALOG.items():
+        if key in ("SUBTITLE", "LANGUAGE", "COPYRIGHT", "TRACKTOTAL", "DISCTOTAL"):
+            continue
+        if version == 4 and key in ("ALBUMSORT", "ARTISTSORT"):
+            fields.append(("TSOA" if key == "ALBUMSORT" else "TSOP", [value]))
+        else:
+            fields.append(("TXXX", [key, value]))
     if fallback:
         fields = [(k,v) for k,v in fields if k != "TPE1"]
     if not fallback:
@@ -42,6 +60,7 @@ def flac_fixture(source, output):
                "TRANSLATOR=Translator One", "SERIES=Explicit Series", "SERIES-PART=2.5",
                "GENRE=Fiction", "ORGANIZATION=Synthetic Press", "DATE=2020-02",
                "RELEASEDATE=2021-06-10", "DESCRIPTION=Synthetic description\nSecond line"]
+    entries += [f"{key}={value}" for key, value in CATALOG.items()]
     vendor = b"PAudioBooks synthetic fixture"
     comment = struct.pack("<I",len(vendor)) + vendor + struct.pack("<I",len(entries))
     for entry in entries:
@@ -55,7 +74,7 @@ def flac_fixture(source, output):
     output.write_bytes(b"fLaC" + b"".join(bytes((kind | (128 if i == len(blocks)-1 else 0),)) + len(body).to_bytes(3,"big") + body for i,(kind,body) in enumerate(blocks)) + data[pos:])
 
 
-def mp4_fixture(source, output, movement=False):
+def mp4_fixture(source, output, movement=False, ordinary=False):
     from generate import boxes
     def atom(kind,payload): return struct.pack(">I",len(payload)+8)+kind+payload
     def text(kind,value): return atom(kind,atom(b"data",b"\0\0\0\x01\0\0\0\0"+value.encode("utf-8")))
@@ -66,8 +85,13 @@ def mp4_fixture(source, output, movement=False):
     ilst += atom(b"\xa9mvi",atom(b"data",b"\0\0\0\x15\0\0\0\0\x07"))
     for key,value in [("AUTHOR","Doe, Jane"),("TRANSLATOR","Translator One"),("PUBLISHER","Synthetic Press"),("RELEASEDATE","2021-06-10"),("DESCRIPTION","Synthetic description\nSecond line")]:
         ilst += free(key,value)
+    for key, value in CATALOG.items():
+        ilst += free(key, "en-US" if key == "LANGUAGE" else value)
     if not movement:
         for key,value in [("NARRATOR","Reader One"),("SERIES","Explicit Series"),("SERIES-PART","2.5")]: ilst += free(key,value)
+    if ordinary:
+        ilst = text(b"\xa9alb", "Shared Book") + text(b"desc", "Short synopsis") + text(b"ldes", "Full synopsis")
+        ilst += text(b"\xa9pub", "Synthetic Press") + text(b"purl", "https://example.invalid/")
     replacement=atom(b"udta",atom(b"meta",b"\0"*4+atom(b"hdlr",b"\0"*8+b"mdir"+b"\0"*12)+atom(b"ilst",ilst)))
     data=source.read_bytes(); result=b""
     for pos,size,kind in boxes(data,0,len(data)):

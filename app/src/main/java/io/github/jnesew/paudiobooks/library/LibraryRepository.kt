@@ -1,6 +1,9 @@
 package io.github.jnesew.paudiobooks.library
 
 import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
@@ -11,7 +14,8 @@ data class PlayableTrack(val id: String, val assetId: String, val relativePath: 
 data class PlayableBook(val id: String, val title: String, val author: String?, val tracks: List<PlayableTrack>, val progress: ReadingState?, val coverPath: String? = null)
 data class TrackDetails(val track: BookTrack, val asset: AudioAsset, val documentSource: DocumentSource? = null)
 data class BookDetails(val book: Book, val tracks: List<TrackDetails>, val chapters: List<Chapter>, val progress: ReadingState?, val bookmarks: List<Bookmark>, val linkedRoot: LinkedBookRoot? = null)
-data class BookSummary(val book: Book, val durationMs: Long?, val progress: ReadingState?, val trackCount: Int, val positionMs: Long?)
+data class BookSummary(val book: Book, val durationMs: Long?, val progress: ReadingState?, val trackCount: Int, val positionMs: Long?,
+    val trackIndex: Int = 0, val needsVerification: Boolean = false)
 
 class LibraryRepository(private val database: LibraryDatabase) {
     companion object {
@@ -21,8 +25,10 @@ class LibraryRepository(private val database: LibraryDatabase) {
     val books = database.books().observeBooks()
     val summaries: Flow<List<BookSummary>> = combine(books, database.library().observeAllTracks(), database.library().observeAssets(), database.library().observeAllProgress()) { books, tracks, assets, states ->
         val assetsById = assets.associateBy { it.id }
+        val byBook = tracks.groupBy { it.bookId }
+        val progress = states.associateBy { it.bookId }
         books.map { book ->
-            val ownTracks = tracks.filter { it.bookId == book.id }
+            val ownTracks = byBook[book.id].orEmpty()
             val durations = ownTracks.map { assetsById[it.assetId]?.durationMs }
             fun sumKnown(values: List<Long?>): Long? {
                 var sum = 0L
@@ -34,29 +40,40 @@ class LibraryRepository(private val database: LibraryDatabase) {
                 return sum
             }
             val duration = if (durations.isEmpty()) null else sumKnown(durations)
-            val state = states.firstOrNull { it.bookId == book.id }
+            val state = progress[book.id]
             val index = ownTracks.indexOfFirst { it.id == state?.trackId }
             val preceding = if (index >= 0) sumKnown(durations.take(index)) else null
             val position = if (preceding != null && state != null && state.offsetMs >= 0 && preceding <= Long.MAX_VALUE - state.offsetMs &&
                 (durations[index] == null || state.offsetMs <= durations[index]!!)) preceding + state.offsetMs else null
-            BookSummary(book, duration, state, ownTracks.size, position)
+            BookSummary(book, duration, state, ownTracks.size, position, index,
+                ownTracks.any { assetsById[it.assetId]?.identityVerified == false })
         }
-    }
+    }.flowOn(Dispatchers.Default)
     fun observeBookDetails(bookId: String): Flow<BookDetails?> {
-        val base = combine(database.books().observe(bookId), database.library().observeAllTracks(), database.library().observeAssets(), database.library().observeAllProgress(), database.sources().observeSources()) { book, tracks, assets, states, sources ->
+        val dao = database.library()
+        val base = combine(database.books().observe(bookId).distinctUntilChanged(),
+            dao.observeTracks(bookId).distinctUntilChanged(), dao.observeBookAssets(bookId).distinctUntilChanged(),
+            dao.observeProgress(bookId).distinctUntilChanged(), dao.observeBookSources(bookId).distinctUntilChanged()
+        ) { book, tracks, assets, state, sources ->
             if (book == null) null else {
                 val byId = assets.associateBy { it.id }
-                val ownTracks = tracks.filter { it.bookId == bookId }.mapNotNull { track -> byId[track.assetId]?.let { TrackDetails(track, it, sources.firstOrNull { source -> source.assetId == it.id }) } }
-                Triple(book, ownTracks, states.firstOrNull { it.bookId == bookId })
+                val documents = sources.associateBy { it.assetId }
+                val ownTracks = tracks.mapNotNull { track ->
+                    byId[track.assetId]?.let { TrackDetails(track, it, documents[it.id]) }
+                }
+                Triple(book, ownTracks, state)
             }
         }
         return combine(base, database.library().observeChapters(bookId), database.library().observeBookmarks(bookId),database.sources().observeRoot(bookId)) { data, chapters, bookmarks, root ->
             data?.let { tuple ->
                 val byTrack=chapters.groupBy { it.trackId }
-                val navigation=tuple.second.flatMap { item -> fileBoundaryFallback(item.track.id,item.asset.durationMs,byTrack[item.track.id].orEmpty()) }
+                val titles = chapterLabels(tuple.first, tuple.second.map { it.track })
+                val navigation = tuple.second.flatMap { item ->
+                    fileBoundaryFallback(item.track.id, item.asset.durationMs, byTrack[item.track.id].orEmpty(), titles[item.track.id])
+                }
                 BookDetails(tuple.first, tuple.second, navigation, tuple.third, bookmarks, root)
             }
-        }
+        }.flowOn(Dispatchers.Default)
     }
     /** Audio bytes owned by the library, counted once per asset. Excludes art and staging. */
     suspend fun audioStorageBytes(): Long = database.library().assetSizes().fold(0L) { total, size ->
@@ -66,9 +83,11 @@ class LibraryRepository(private val database: LibraryDatabase) {
     suspend fun bookExists(bookId: String): Boolean = database.books().get(bookId) != null
     suspend fun playableBook(bookId: String): PlayableBook? = database.withTransaction {
         val book = database.books().get(bookId) ?: return@withTransaction null
-        val tracks = database.library().tracks(bookId).map { track ->
+        val rows = database.library().tracks(bookId)
+        val titles = chapterLabels(book, rows)
+        val tracks = rows.map { track ->
             val asset = database.library().asset(track.assetId) ?: return@withTransaction null
-            PlayableTrack(track.id, asset.id, asset.relativePath, asset.durationMs, fileBoundaryFallback(track.id,asset.durationMs,database.library().chapters(track.id)), database.sources().source(asset.id))
+            PlayableTrack(track.id, asset.id, asset.relativePath, asset.durationMs, fileBoundaryFallback(track.id,asset.durationMs,database.library().chapters(track.id), titles[track.id]), database.sources().source(asset.id))
         }
         if (tracks.isEmpty()) return@withTransaction null
         PlayableBook(book.id, book.titleOverride ?: book.title, book.authorOverride ?: book.importedAuthor, tracks, database.library().progress(bookId), book.coverOverridePath ?: book.coverPath)
@@ -127,10 +146,23 @@ class LibraryRepository(private val database: LibraryDatabase) {
     }
 }
 
+internal fun chapterLabels(book: Book, tracks: List<BookTrack>): Map<String, String> {
+    val labels = tracks.mapNotNull { track ->
+        val title = track.importedTitle?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        if (listOf(book.title, book.titleOverride, book.importedTitle, track.metadata?.title).any { title.equals(it, true) })
+            return@mapNotNull null
+        track.id to title
+    }
+    val counts = labels.groupingBy { it.second.lowercase() }.eachCount()
+    return labels.filter { counts[it.second.lowercase()] == 1 }.toMap()
+}
+
 /** Derived navigation for legacy/no-chapter assets. Never writes or replaces imported rows. */
-private fun fileBoundaryFallback(trackId: String, durationMs: Long?, chapters: List<Chapter>): List<Chapter> {
-    if (chapters.isNotEmpty()) return chapters.sortedBy { it.position }
+internal fun fileBoundaryFallback(trackId: String, durationMs: Long?, chapters: List<Chapter>, label: String?): List<Chapter> {
+    if (chapters.isNotEmpty()) return chapters.sortedBy { it.position }.map {
+        if (it.origin == "file" && it.title.isNullOrBlank() && label != null) it.copy(title = label) else it
+    }
     if (durationMs==0L) return emptyList()
     val chapterId=UUID.nameUUIDFromBytes(("paudiobooks:file-boundary:"+trackId).toByteArray(Charsets.UTF_8)).toString()
-    return listOf(Chapter(chapterId,trackId,0,0,durationMs?.takeIf { it>0 },null,"file"))
+    return listOf(Chapter(chapterId,trackId,0,0,durationMs?.takeIf { it>0 },label,"file"))
 }

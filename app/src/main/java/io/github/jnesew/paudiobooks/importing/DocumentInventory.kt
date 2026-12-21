@@ -221,6 +221,11 @@ class DocumentInventory(private val resolver: ContentResolver, private val timeo
             val cursor = resolver.query(children, columns, null, null, null, signal)
                 ?: throw IOException("Cannot read selected folder")
             cursor.use {
+                val extras = it.extras
+                if (extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                    extras.containsKey(DocumentsContract.EXTRA_ERROR)) {
+                    throw IOException("Incomplete folder listing")
+                }
                 while (it.moveToNext()) {
                     signal.throwIfCanceled()
                     if (++visited > maxEntries) throw IOException("Selected folder contains too many items")

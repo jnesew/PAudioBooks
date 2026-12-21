@@ -16,42 +16,96 @@ release readiness.
 
 ## Manual APK signing
 
-This procedure is for an explicitly authorized release. It does not configure
-Gradle signing, create a key, choose a distribution channel, or publish anything.
-Use `apksigner` and `zipalign` from the SDK Build Tools selected for the build.
+The [signing helper](../tools/signing/hybrid.py) supports PAudioBooks version
+codes 3 and above. It uses [APK Signature Scheme v3.2](https://source.android.com/docs/security/features/apksigning/v3-2).
+Android 17 (API 37) verifies both a classical signer and a post-quantum signer.
+Each has a separate proof of rotation from the original signing key. Android
+API 26–36 continue to use the original certificate through v2/v3.
 
-1. Select the intended production keystore and alias. For updates, preserve the
-   existing application ID and signing identity; plan any supported key rotation
-   separately. Build with the version/code already selected for this release cycle;
-   signing does not bump them. A changed distributed APK requires a higher code.
-2. Store the keystore outside the repository and back it up securely. Never commit
-   private keys, passwords, or signing properties. Use interactive password prompts
-   rather than command-line password arguments or shell history.
-3. Build a fresh unsigned release and complete its checks. AGP aligns its APKs;
-   verify alignment before signing. Any alignment or other APK modification must
-   happen before the signature is applied.
-4. Sign to a separate output and verify both its signature and certificate.
+For an existing app, preserve the application ID and original signing key.
+For an [independent fork](FORKING.md#choose-an-installation-identity), use your
+own keys and set the application ID and version code limits in the helper to
+match your release history. The [signing policy](../tools/signing/policy.json)
+requires three distinct certificate fingerprints.
 
-The following POSIX-shell example expects `RELEASE_KEYSTORE` and `RELEASE_KEY_ALIAS`
-to be set to the intended keystore path and alias. Passwords remain interactive.
+### Provision once
+
+Use Python 3.11+, Android Build Tools **37.0.0** under `ANDROID_HOME` and a JDK
+with ML-DSA-65 support. Put that JDK's bin directory first on PATH and set
+`JAVA_HOME` consistently. Run the [fixture test](TESTING.md#hybrid-signing)
+before handling keys. This tooling is separate from the Gradle build.
+
+1. For a first release, record the SHA-256 fingerprint of your original signing
+   certificate with `keytool -list -v`. For updates, compare it with a trusted
+   previous APK using
+   `"$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs FILE.apk`.
+   Set `base` in the policy to that fingerprint.
+2. Set `RELEASE_KEYSTORE` and `RELEASE_KEY_ALIAS` for that identity and
+   `HYBRID_DIR` to a new private directory. Use absolute paths outside the
+   checkout. Store each secret separately, use interactive prompts and keep
+   secure recovery backups of all three keys, passwords and both lineages.
+3. In a shell that stops on error, generate the two PKCS12 stores once. Use
+   each store's password for its key. Review validity and certificate names
+   before generation. Set `ALLOW_ROLLBACK` to `true` or `false` according to
+   your [rollback policy](#rollback-policy).
 
 ```sh
-zipalign -c -P 16 -v 4 app/build/outputs/apk/release/app-release-unsigned.apk
-apksigner sign --ks "$RELEASE_KEYSTORE" --ks-key-alias "$RELEASE_KEY_ALIAS" --out app/build/outputs/apk/release/app-release-signed.apk app/build/outputs/apk/release/app-release-unsigned.apk
-apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release-signed.apk
+set -eu
+case "${ALLOW_ROLLBACK:-}" in true|false) ;; *) echo "Set ALLOW_ROLLBACK to true or false" >&2; exit 1 ;; esac
+umask 077
+mkdir "$HYBRID_DIR"
+signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+keytool -genkeypair -storetype PKCS12 -keystore "$HYBRID_DIR/classical.p12" -alias paudiobooks-classical -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=PAudioBooks Classical"
+keytool -genkeypair -storetype PKCS12 -keystore "$HYBRID_DIR/pqc.p12" -alias paudiobooks-pqc -keyalg ML-DSA-65 -sigalg ML-DSA-65 -validity 36500 -dname "CN=PAudioBooks PQC"
+for role in classical pqc; do
+    keytool -list -v -keystore "$HYBRID_DIR/$role.p12" -alias "paudiobooks-$role"
+    "$signer" rotate --out "$HYBRID_DIR/$role.lineage" \
+        --old-signer --ks "$RELEASE_KEYSTORE" --ks-key-alias "$RELEASE_KEY_ALIAS" --set-rollback "$ALLOW_ROLLBACK" \
+        --new-signer --ks "$HYBRID_DIR/$role.p12" --ks-key-alias "paudiobooks-$role"
+done
 ```
 
-Do not modify the signed APK afterward. Compare its certificate digest with the
-intended identity, record its hash and source revision, and test the actual signed
-artifact offline and through an update journey before distribution. A debug-signed
-installation with the same package cannot normally be updated by a different
-production key; do not uninstall a preserved library to bypass that mismatch.
+Independently review each certificate fingerprint against the provisioning
+record. Store the public fingerprints in `base`, `classical` and `pqc` as
+lowercase hex without separators. Never derive trusted pins from a candidate APK.
 
-App bundles and store-specific signing need a separate distribution procedure.
-They are not configured by this guide. Android documents the signing model in
-[Sign your app](https://developer.android.com/studio/publish/app-signing), command
-options in [apksigner](https://developer.android.com/tools/apksigner), and the
-alignment order in [zipalign](https://developer.android.com/tools/zipalign).
+### Rollback policy
+
+Rollback lets the original key alone authorize a higher-version update on
+devices that have accepted a hybrid release. This can help with recovery,
+but anyone who obtains that key gains the same authority.
+
+Both signing lineages must use the same rollback setting. The helper expects
+rollback enabled when `remove_rollback_from_code` is `null`. A numeric value
+identifies the first version code that requires rollback disabled. Choose
+the cutoff for your own release history and test the corresponding update
+paths before distribution.
+
+### Sign and verify
+
+Build a fresh, reviewed unsigned release from clean committed source. Check
+package, version name and code against the release plan. The helper uses the
+fixed Gradle output above and requires a new output filename. It checks
+alignment, both lineages and their capabilities, then checks the signed APK
+before exposing the output. Run verification again on the exact delivery copy.
+
+```sh
+apk=app/build/outputs/apk/release/PAudioBooks-hybrid.apk
+python3 tools/signing/hybrid.py sign "$HYBRID_DIR" "$RELEASE_KEYSTORE" "$RELEASE_KEY_ALIAS" "$apk"
+python3 tools/signing/hybrid.py verify "$apk"
+```
+
+Keep the verified bytes and record the printed SHA-256, source revision,
+version and certificate pins. Signing again can produce different bytes.
+Never modify the APK after signing. Check [apksigner](https://developer.android.com/tools/apksigner)
+and [zipalign](https://developer.android.com/tools/zipalign) for SDK usage.
+App bundles and store re-signing require separate procedures.
+
+Before stable rollout test an in-place update from the last published release
+on API 36 and 37, including the actual distribution channel and stock hardware.
+Check offline launch, library grants, bookmarks, resume and subsequent updates.
+Never uninstall or clear a preserved library to work around a signer mismatch.
+Test recovery and its eventual rejection on isolated disposable installations.
 
 ## Before distribution
 

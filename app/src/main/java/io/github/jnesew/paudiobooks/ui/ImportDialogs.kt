@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.jnesew.paudiobooks.R
+import io.github.jnesew.paudiobooks.importing.albumArtistChoice
 import io.github.jnesew.paudiobooks.importing.computeTotalExpectedBytes
 
 @Composable
@@ -349,6 +350,18 @@ private fun BulkReviewDialog(review: List<LinkedBookReview>, count: Int, model: 
                             }
                             if (prepared != null) {
                                 if (prepared.tracks.any { it.pending }) Text(stringResource(R.string.link_metadata_pending))
+                                prepared.tracks.albumArtistChoice()?.let { candidate ->
+                                    val checked = entry.source.reviewedNarrator == candidate
+                                    val composer = prepared.tracks.mapNotNull { it.metadata.narrator }.distinct().singleOrNull()
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .toggleable(checked, role = Role.Checkbox,
+                                            onValueChange = { model.selectAlbumArtist(entry.id, it) }),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked, onCheckedChange = null)
+                                        Text(if (composer == null) stringResource(R.string.album_artist_narrator, candidate)
+                                            else stringResource(R.string.album_artist_instead, candidate, composer))
+                                    }
+                                }
                                 TextButton(onClick = { model.editReviewBook(entry.id) }, modifier = Modifier.semantics {
                                     contentDescription = resources.getString(R.string.edit_import_book, prepared.title)
                                 }) { Text(stringResource(R.string.edit_import)) }

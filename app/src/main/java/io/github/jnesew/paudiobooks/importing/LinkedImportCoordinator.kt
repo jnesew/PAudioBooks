@@ -25,7 +25,14 @@ import kotlinx.coroutines.withContext
 
 data class LinkedPreviewTrack(val assetId: String, val selected: SelectedDocument, val grantUri: String,
     val size: Long?, val modified: Long?, val metadata: ImportMetadata, val pending: Boolean, val fileBoundary: Boolean = false,
-    val discNumber: Int? = null, val trackNumber: Int? = null)
+    val discNumber: Int? = null, val trackNumber: Int? = null, val alternativeNarrator: String? = null) {
+    fun reviewTextLength() = metadata.bookMetadata.textLength() + (alternativeNarrator?.length ?: 0)
+}
+
+internal fun List<LinkedPreviewTrack>.albumArtistChoice(): String? {
+    if (any { it.metadata.narrator != null && it.metadata.bookMetadata.narratorSource != "composer" }) return null
+    return mapNotNull { it.alternativeNarrator }.distinct().singleOrNull()
+}
 data class LinkedRescan(val bookId: String, val title: String, val root: LinkedBookRoot,
     val newFiles: List<SelectedDocument>, val retainedTracks: Int, val missingTracks: Int, val changedTracks: Int)
 data class LinkedMetadataResult(val completedFiles: Int, val pendingFiles: Int, val sourceBytesRead: Long)
@@ -91,9 +98,9 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
                     val assetId=id()
                     db.library().insertImportFile(ImportFile(assetId,job,"LINKING"))
                     tracks.add(LinkedPreviewTrack(assetId,selected,grant,handle.length ?: selected.sizeBytes,handle.modified,
-                        ImportMetadata(metadata?.title,duration,chapters,metadata?.bookMetadata ?: BookMetadata(),art,metadata?.mimeType),metadata==null,metadata?.chapters.isNullOrEmpty(),metadata?.discNumber,metadata?.trackNumber))
+                        ImportMetadata(metadata?.title,duration,chapters,metadata?.bookMetadata ?: BookMetadata(),art,metadata?.mimeType),metadata==null,metadata?.chapters.isNullOrEmpty(),metadata?.discNumber,metadata?.trackNumber,metadata?.alternativeNarrator))
                     require(tracks.all { it.metadata.bookMetadata.isBounded() })
-                    if (tracks.sumOf { it.metadata.bookMetadata.textLength() } > ImportCoordinator.MAX_BOOK_METADATA_TEXT) throw ImportMetadataLimitException()
+                    if (tracks.sumOf { it.reviewTextLength() } > ImportCoordinator.MAX_BOOK_METADATA_TEXT) throw ImportMetadataLimitException()
                     if (tracks.sumOf { it.metadata.chapters.size } > ImportCoordinator.MAX_BOOK_CHAPTERS ||
                         tracks.sumOf { it.metadata.chapters.sumOf { c -> c.title?.length?.toLong() ?: 0L } } > ImportCoordinator.MAX_BOOK_CHAPTER_TEXT)
                         throw ImportMetadataLimitException()
@@ -109,7 +116,8 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
     }
 
     suspend fun commit(preview: LinkedImportPreview, ordered: List<LinkedPreviewTrack>, title: String,
-        bookId: String): String = mutex.withLock {
+        bookId: String, reviewedNarrator: String? = null): String = mutex.withLock {
+        require(reviewedNarrator == null || reviewedNarrator.length <= 512 && reviewedNarrator == ordered.albumArtistChoice())
         require(title.isNotBlank() && title.length <= 512 && UUID.fromString(bookId).toString()==bookId)
         require(ordered.size == preview.tracks.size && ordered.map { it.assetId }.toSet()==preview.tracks.map { it.assetId }.toSet())
         require(ordered.all { track -> preview.tracks.single { it.assetId==track.assetId }==track && track.metadata.bookMetadata.isBounded() })
@@ -126,10 +134,10 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
             db.withTransaction {
                 val first = agreedBookMetadata(ordered.map { it.metadata.bookMetadata })
                 db.books().insert(Book(bookId,title,importedTitle=first.title,importedAuthor=first.author,
-                    importedNarrator=first.narrator,importedSeries=first.series,importedTranslator=first.translator,
+                    narratorOverride=reviewedNarrator,importedNarrator=first.narrator,importedSeries=first.series,importedTranslator=first.translator,
                     importedSeriesNumber=first.seriesNumber,coverPath=cover,addedAt=System.currentTimeMillis(),
                     importedGenre=first.genre,importedPublisher=first.publisher,importedDate=first.date,
-                    importedReleaseDate=first.releaseDate,importedDescription=first.description,metadataManaged=true))
+                    importedReleaseDate=first.releaseDate,importedDescription=first.description,metadataManaged=true, catalog=first.catalog))
                 db.library().insertAssets(ordered.map { AudioAsset(it.assetId,"",it.size ?: 0,"",it.metadata.durationMs,it.metadata.mimeType,false) })
                 db.sources().insertSources(ordered.map { DocumentSource(it.assetId,it.selected.uri.toString(),it.grantUri,it.size,it.modified,it.pending,"AVAILABLE") })
                 val tracks = ordered.mapIndexed { index,item -> BookTrack(id(),bookId,item.assetId,index,item.metadata.title,item.metadata.bookMetadata) }
@@ -209,37 +217,61 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
     }
 
     /** Explicit bounded catch-up. Inspection/cancellation failure leaves all old metadata intact. */
-    suspend fun readPendingMetadata(bookId: String, progress: (Int,Int,Long) -> Unit = { _,_,_ -> }): LinkedMetadataResult = mutex.withLock {
-        val tracks=db.library().tracks(bookId)
-        require(tracks.isNotEmpty() && tracks.size<=1000)
-        val pending=tracks.mapNotNull { db.sources().source(it.assetId) }.distinctBy { it.assetId }.filter { it.metadataPending }
-        val start=pending.indexOfFirst { it.assetId==metadataNext[bookId] }.coerceAtLeast(0)
-        val sources=pending.drop(start)+pending.take(start)
+    suspend fun readPendingMetadata(bookId: String, refreshAll: Boolean = false,
+        progress: (Int,Int,Long) -> Unit = { _,_,_ -> }): LinkedMetadataResult = mutex.withLock {
+        val tracks = db.library().tracks(bookId)
+        require(tracks.isNotEmpty() && tracks.size <= 1000)
+        val assets = tracks.map { it.assetId }.distinct()
+        val documents = assets.associateWith { db.sources().source(it) }
+        val remaining = tracks.filter { it.refreshPending }.map { it.assetId }.toSet()
+        val pending = if (refreshAll) assets.filter { remaining.isEmpty() || it in remaining }
+            else assets.filter { documents[it]?.metadataPending == true }
+        val start = pending.indexOf(metadataNext[bookId]).coerceAtLeast(0)
+        val sources = pending.drop(start) + pending.take(start)
         var nextAsset: String?=null
         val results=linkedMapOf<String,io.github.jnesew.paudiobooks.metadata.InspectedAudio>()
         var bytes=0L
         var coverBytes: ByteArray?=null
         progress(0,sources.size,0)
-        for ((index,source) in sources.withIndex()) {
+        for ((index, assetId) in sources.withIndex()) {
             currentCoroutineContext().ensureActive()
-            val budget=minOf(METADATA_FILE_BYTES,METADATA_BOOK_BYTES-bytes)
-            if (budget<=0) break
-            val holder=AtomicReference<BoundedDocumentAccess.Handle?>()
-            try {
-                withContext(Dispatchers.IO) { holder.set(access.open(Uri.parse(source.documentUri),grants.leaseForSource(source),source.sizeHint,source.modifiedHint)) }
-                val result=inspector.inspectLinked(requireNotNull(holder.get()).descriptor,budget) { read -> progress(index,sources.size,bytes+read) }
-                bytes+=result.sourceBytesRead
-                result.metadata?.let { metadata ->
-                    if (coverBytes==null) coverBytes=metadata.artworkThumbnail
-                    results[source.assetId]=metadata.copy(artworkThumbnail=null)
+            val budget = minOf(METADATA_FILE_BYTES, METADATA_BOOK_BYTES - bytes)
+            if (budget <= 0) break
+            val source = documents[assetId]
+            val report: (Long) -> Unit = { read -> progress(index, sources.size, bytes + read) }
+            val result = if (source != null) {
+                val holder = AtomicReference<BoundedDocumentAccess.Handle?>()
+                try {
+                    withContext(Dispatchers.IO) {
+                        holder.set(access.open(Uri.parse(source.documentUri), grants.leaseForSource(source),
+                            source.sizeHint, source.modifiedHint))
+                    }
+                    inspector.inspectLinked(requireNotNull(holder.get()).descriptor, budget, report)
+                } finally {
+                    holder.get()?.close()
+                    holder.get()?.awaitClosed()
                 }
-                if (results.values.sumOf { it.bookMetadata.textLength() }>ImportCoordinator.MAX_BOOK_METADATA_TEXT ||
-                    results.values.sumOf { it.chapters.size.toLong() }>ImportCoordinator.MAX_BOOK_CHAPTERS ||
-                    results.values.sumOf { it.chapters.sumOf { c -> c.title?.length?.toLong() ?: 0L } }>ImportCoordinator.MAX_BOOK_CHAPTER_TEXT) throw ImportMetadataLimitException()
-                nextAsset=sources.getOrNull(index+1)?.assetId ?: sources.firstOrNull()?.assetId
-                progress(index+1,sources.size,bytes)
-            } finally { holder.get()?.close() }
-            holder.get()?.awaitClosed()
+            } else {
+                val asset = requireNotNull(db.library().asset(assetId))
+                require(asset.relativePath == store.relativePath(assetId))
+                val file = requireNotNull(store.resolve(asset.relativePath))
+                withContext(Dispatchers.IO) {
+                    val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                    android.content.res.AssetFileDescriptor(fd, 0, android.content.res.AssetFileDescriptor.UNKNOWN_LENGTH)
+                        .use { inspector.inspectLinked(it, budget, report) }
+                }
+            }
+            bytes += result.sourceBytesRead
+            result.metadata?.let { metadata ->
+                if (coverBytes == null) coverBytes = metadata.artworkThumbnail
+                results[assetId] = metadata.copy(artworkThumbnail = null)
+            }
+            if (results.values.sumOf { it.bookMetadata.textLength() } > ImportCoordinator.MAX_BOOK_METADATA_TEXT ||
+                results.values.sumOf { it.chapters.size.toLong() } > ImportCoordinator.MAX_BOOK_CHAPTERS ||
+                results.values.sumOf { it.chapters.sumOf { c -> c.title?.length?.toLong() ?: 0L } } > ImportCoordinator.MAX_BOOK_CHAPTER_TEXT)
+                throw ImportMetadataLimitException()
+            nextAsset = sources.getOrNull(index + 1) ?: sources.firstOrNull()
+            progress(index + 1, sources.size, bytes)
         }
         if (results.isEmpty()) {
             rememberMetadataStart(bookId,nextAsset)
@@ -255,10 +287,11 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
             }
             db.withTransaction {
                 require(db.library().tracks(bookId)==tracks && db.books().get(bookId)!=null)
-                for (source in sources) {
-                    val live=requireNotNull(db.sources().source(source.assetId))
+                for (assetId in sources) {
+                    val source = documents[assetId]
+                    val live = db.sources().source(assetId)
                     // Availability may be refreshed by an already queued player open callback.
-                    require(live.copy(availability=source.availability)==source)
+                    require(if (source == null) live == null else live?.copy(availability=source.availability) == source)
                 }
                 val chapters=tracks.associate { track ->
                     val old=db.library().chapters(track.id)
@@ -281,10 +314,17 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
                         db.library().deleteFileChapters(track.id)
                         db.library().insertChapters(requireNotNull(chapters[track.id]))
                     }
-                    db.sources().metadataRead(track.assetId)
+                    if (documents[track.assetId] != null) db.sources().metadataRead(track.assetId)
                 }
+                val unfinished = pending.toSet() - results.keys
                 db.library().updateTrackMetadata(tracks.mapNotNull { track ->
-                    results[track.assetId]?.let { track.copy(importedTitle=track.importedTitle ?: it.title,metadata=it.bookMetadata) }
+                    val audio = results[track.assetId]
+                    when {
+                        audio != null -> track.copy(importedTitle = track.importedTitle ?: audio.title,
+                            metadata = audio.bookMetadata, refreshPending = false)
+                        refreshAll && track.assetId in unfinished -> track.copy(refreshPending = true)
+                        else -> null
+                    }
                 })
                 db.refreshImportedMetadata(bookId,cover)
             }
@@ -360,12 +400,36 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
     suspend fun reconnect(bookId: String, selected: List<SelectedDocument>, progress: (Int,Int,Long) -> Unit = { _,_,_ -> }): Int = mutex.withLock {
         val assets = db.library().tracks(bookId).map { requireNotNull(db.library().asset(it.assetId)) }.distinctBy { it.id }
         require(assets.isNotEmpty() && selected.size in 1..1000)
-        if (assets.any { !it.identityVerified }) throw UnverifiedLinkedAudioException()
         val old = assets.associate { it.id to requireNotNull(db.sources().source(it.id)) }
+        // Renew individual grants without asserting a new content identity.
+        val originals = old.values.associateBy { it.documentUri }
+        val renew = assets.any { !it.identityVerified } && selected.all { item ->
+            val uri = item.uri.toString()
+            originals[uri]?.grantUri == uri && !DocumentsContract.isTreeUri(item.uri)
+        }
+        if (!renew && assets.any { !it.identityVerified }) throw UnverifiedLinkedAudioException()
         val job = id()
         db.library().insertJob(ImportJob(job,"RECONNECTING",System.currentTimeMillis()))
         try {
             grants.reserve(job,selected.map { it.uri },recovering=true)
+            if (renew) {
+                val sources = old.values.filter { source -> selected.any { it.uri.toString() == source.documentUri } }
+                for (source in sources) {
+                    withContext(Dispatchers.IO) {
+                        val handle = access.open(Uri.parse(source.documentUri), grants.leaseForJob(job, source.grantUri),
+                            source.sizeHint, source.modifiedHint)
+                        handle.close()
+                        handle.awaitClosed()
+                    }
+                }
+                db.withTransaction {
+                    for (source in sources) {
+                        require(db.sources().source(source.assetId) == source)
+                        db.sources().setAvailability(source.assetId, "AVAILABLE")
+                    }
+                }
+                return@withLock sources.size
+            }
             val matches = mutableMapOf<String,DocumentSource>()
             for ((index,item) in selected.withIndex()) {
                 val holder = AtomicReference<BoundedDocumentAccess.Handle?>()
@@ -384,7 +448,7 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
                     }
                     val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
                     val matching = assets.filter { it.sizeBytes==bytes && it.sha256==hash }
-                    if (matching.isEmpty()) throw DocumentSourceException(DocumentSourceException.Reason.CHANGED)
+                    if (matching.isEmpty()) throw ReconnectAudioMismatchException()
                     val check = AtomicReference<BoundedDocumentAccess.Handle?>()
                     try { withContext(Dispatchers.IO) { check.set(access.open(item.uri,grants.leaseForJob(job,item.uri.toString()),bytes,handle.modified)) } }
                     finally { check.get()?.close() }
@@ -407,5 +471,7 @@ internal class LinkedImportCoordinator(private val db: LibraryDatabase, private 
     }
 
 }
+
+internal class ReconnectAudioMismatchException : IllegalArgumentException("Selected audio does not match")
 
 internal class UnverifiedLinkedAudioException : IllegalStateException("Linked identity is unverified")

@@ -31,6 +31,10 @@ class ProgressPortabilityTest {
             assertFalse(json.contains("media/")); assertFalse(json.contains("track1")); assertFalse(json.contains("asset1"))
             val preview = portability.preview(ByteArrayInputStream(output.toByteArray()))
             val entry = preview.entries.single { it.displayTitle == "Edited" }
+            assertEquals(500L, entry.offset!!)
+            assertEquals(1, entry.bookmarkCount)
+            assertEquals(3, entry.editedFields)
+            assertEquals(0, preview.localBookmarkCounts.getValue("target"))
             assertEquals(setOf("source", "target"), entry.matchingBookIds.toSet())
             assertNull(library.progress("target"))
             assertEquals(0, portability.apply(preview, listOf(PortabilitySelection(entry.index, "target", false))))

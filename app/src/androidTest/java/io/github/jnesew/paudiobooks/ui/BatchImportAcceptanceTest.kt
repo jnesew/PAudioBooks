@@ -220,7 +220,7 @@ class BatchImportAcceptanceTest {
             await("Identity confirmation remains available in Audio files") {
                 find { it.text?.toString()==app.getString(R.string.verify_audio_explanation) }?.let { it.recycleIfPooled(); true } ?: false
             }
-            click("Cancel"); click("Read metadata")
+            click("Cancel"); click("Read book details")
             fun promptVisible()=find { it.text?.toString()==app.getString(R.string.read_metadata_explanation) }?.let { it.recycleIfPooled(); true } ?: false
             await("Confirmation visible before saving recreation state",::promptVisible)
             scenario.recreate()
@@ -320,6 +320,34 @@ class BatchImportAcceptanceTest {
             assertEquals(1.25f,app.library.library().progress(bookId)!!.speed)
         } finally { runCatching { command(io.github.jnesew.paudiobooks.playback.PlaybackService.UNLOAD_AND_SAVE) }; main { controller.release() } }
     } }
+
+    @Test fun albumArtistChoiceSurvivesRecreationAndBulkApproval() = trial { scenario, model, owned ->
+        val bytes = java.io.File(app.filesDir, "metadata-fixtures/accessible.mp3").readBytes()
+        requireNotNull(app.contentResolver.call(fixture, "metadata-seed", "metadata-seeded-credits",
+            Bundle().apply { putByteArray("bytes", bytes) }))
+        val root = "linked-test-tagged-${UUID.randomUUID()}-root"
+        val tagged = DocumentsContract.buildTreeDocumentUri(BatchDocumentsProvider.AUTHORITY, root)
+        val file = DocumentsContract.buildDocumentUriUsingTree(tagged, "metadata-seeded-credits")
+        fixture("linked-file-grant", file.toString())
+        try {
+            main { model.select(listOf(file)) }
+            await("Single file selected") { main { model.importing.value.selection != null } }
+            click(app.getString(R.string.review_book))
+            val entry = reviewed(model, owned).single()
+            assertNull(entry.source.reviewedNarrator)
+            click(app.getString(R.string.album_artist_instead, "Rae Reader", "Ty Technician"))
+            scenario.recreate()
+            assertEquals("Rae Reader", main { model.importing.value.review!!.single().source.reviewedNarrator })
+            click("Add 1 book")
+            assertEquals(BookImportStatus.ADDED, results(model).results.single().status)
+            val book = runBlocking { app.library.books().get(entry.id)!! }
+            assertEquals("Rae Reader", book.narratorOverride)
+            assertEquals("Zoe Writer", book.importedAuthor)
+            click("Done")
+        } finally {
+            fixture("linked-revoke", root)
+        }
+    }
 
     @Test fun nativeBulkSelectionEditsAndOrderSurviveRecreationWithOneApproval() = trial { scenario,model,owned ->
         val selection=select(model)

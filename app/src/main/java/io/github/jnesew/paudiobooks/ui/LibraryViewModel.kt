@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.jnesew.paudiobooks.AudiobookApplication
 import io.github.jnesew.paudiobooks.R
+import io.github.jnesew.paudiobooks.importing.albumArtistChoice
 import io.github.jnesew.paudiobooks.importing.DocumentInventory
 import io.github.jnesew.paudiobooks.importing.ImportPreview
 import io.github.jnesew.paudiobooks.importing.ImportProgress
@@ -79,13 +80,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var sourceJob: Job? = null
     fun cancelSourceWork() { sourceJob?.cancel() }
     fun dismissSourceComplete() { _sourceWork.value=SourceWorkUi() }
-    fun verifyLinkedBook(bookId: String, controller: MediaController?) {
+    fun verifyLinkedBook(bookId: String, controller: MediaController?) =
+        verifyLinkedBooks(listOf(bookId), controller)
+
+    fun verifyLinkedBooks(ids: List<String>, controller: MediaController?) {
         if (_sourceWork.value.busy || _import.value.busy) return
         _sourceWork.value=SourceWorkUi(busy=true)
         sourceJob=viewModelScope.launch {
             try {
-                if (controller?.pauseAndSave()!=true) error("save")
-                app.linker.verifyBook(bookId) { done,total,bytes -> _sourceWork.value=_sourceWork.value.copy(completedFiles=done,totalFiles=total,bytes=bytes) }
+                for (bookId in ids) {
+                    if (controller?.currentMediaItem?.mediaMetadata?.extras?.getString(PlaybackService.BOOK_ID) == bookId &&
+                        !controller.pauseAndSaveBook(bookId)) {
+                        _error.value = R.string.progress_save_failed
+                        return@launch
+                    }
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        app.linker.verifyBook(bookId) { done,total,bytes ->
+                            _sourceWork.value=_sourceWork.value.copy(completedFiles=done,totalFiles=total,bytes=bytes)
+                        }
+                    }
+                }
                 _sourceWork.value=_sourceWork.value.copy(complete=true)
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) { _error.value=sourceFailureMessage(failure,R.string.link_failed) }
@@ -102,7 +116,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (controller.currentMediaItem?.mediaMetadata?.extras?.getString(PlaybackService.BOOK_ID)==bookId) {
                     check(controller.command(PlaybackService.UNLOAD_AND_SAVE)); unloaded=true
                 }
-                val result=app.linker.readPendingMetadata(bookId) { done,total,bytes ->
+                val result=app.linker.readPendingMetadata(bookId, refreshAll = true) { done,total,bytes ->
                     _sourceWork.value=_sourceWork.value.copy(completedFiles=done,totalFiles=total,bytes=bytes)
                 }
                 pending=result.pendingFiles
@@ -208,6 +222,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             io.github.jnesew.paudiobooks.storage.DocumentSourceException.Reason.TIMEOUT -> R.string.source_read_timeout
             else -> R.string.link_failed
         }
+        is io.github.jnesew.paudiobooks.importing.ReconnectAudioMismatchException -> R.string.reconnect_audio_mismatch
         is io.github.jnesew.paudiobooks.importing.UnverifiedLinkedAudioException -> R.string.unverified_audio
         is io.github.jnesew.paudiobooks.storage.SourceGrantBudgetException -> R.string.source_permission_capacity
         is io.github.jnesew.paudiobooks.storage.SourceGrantException -> R.string.link_grant_failed
@@ -362,7 +377,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         TrackOrderHint(it.selected.name, it.discNumber, it.trackNumber, it.selected.subfolder, it.selected.orderKey)
                     }).map { preview.tracks[it] }
                     val title = source.reviewedTitle ?: suggestedBookTitle(ordered.map { it.metadata.bookMetadata }, ordered.map { it.metadata.title }, source.title)
-                    val entryText = ordered.sumOf { it.metadata.bookMetadata.textLength() + it.metadata.chapters.sumOf { c -> c.title?.length?.toLong() ?: 0L } }
+                    val entryText = ordered.sumOf { it.reviewTextLength() + it.metadata.chapters.sumOf { c -> c.title?.length?.toLong() ?: 0L } }
                     val entryChapters = ordered.sumOf { it.metadata.chapters.size.toLong() }
                     if (retainedText + entryText > 8L * 1024 * 1024 || retainedChapters + entryChapters > 100_000) throw io.github.jnesew.paudiobooks.importing.ImportMetadataLimitException()
                     retainedText += entryText
@@ -370,7 +385,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     reviewJobs += preview.jobId
                     stagedLink = null
                     val prepared = PreparedLinkedImport(preview, ordered, title, bookId)
-                    _import.value = _import.value.copy(review = _import.value.review.orEmpty() + LinkedBookReview(source, prepared, alreadyLinked = source.files.all { it.uri.toString() in knownDocuments }))
+                    val reviewed = source.copy(reviewedNarrator = source.reviewedNarrator?.takeIf { it == ordered.albumArtistChoice() })
+                    val entry = LinkedBookReview(reviewed, prepared, alreadyLinked = source.files.all { it.uri.toString() in knownDocuments })
+                    _import.value = _import.value.copy(review = _import.value.review.orEmpty() + entry)
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (failure: Exception) {
                     cleanupStaged()
@@ -398,6 +415,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             if (it.id == id && it.prepared != null) it.copy(selected = selected) else it
         })
     }
+    fun selectAlbumArtist(id: String, checked: Boolean) {
+        if (_import.value.busy) return
+        _import.value = _import.value.copy(review = _import.value.review?.map { entry ->
+            if (entry.id != id) entry else {
+                val choice = if (checked) entry.prepared?.tracks?.albumArtistChoice() else null
+                entry.copy(source = entry.source.copy(reviewedNarrator = choice))
+            }
+        })
+    }
+
     fun selectAllReviewBooks(selected: Boolean) {
         if (_import.value.busy) return
         _import.value = _import.value.copy(review = _import.value.review?.map { it.copy(selected = selected && it.prepared != null) })
@@ -444,7 +471,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     cleanupStaged(); finishActiveBook(BookImportStatus.SKIPPED); continue
                 }
                 try {
-                    val id = app.linker.commit(prepared.preview, prepared.tracks, source.reviewedTitle!!, prepared.bookId)
+                    val id = app.linker.commit(prepared.preview, prepared.tracks, source.reviewedTitle!!, prepared.bookId, source.reviewedNarrator)
                     stagedLink = null
                     finishActiveBook(BookImportStatus.ADDED, id)
                 } catch (cancel: CancellationException) { throw cancel }

@@ -5,11 +5,12 @@ import android.net.Uri
 import androidx.media3.session.MediaController
 import io.github.jnesew.paudiobooks.AudiobookApplication
 import io.github.jnesew.paudiobooks.R
-import io.github.jnesew.paudiobooks.importing.UnverifiedLinkedAudioException
 import io.github.jnesew.paudiobooks.playback.PlaybackService
 import io.github.jnesew.paudiobooks.portability.PortabilityPreview
 import io.github.jnesew.paudiobooks.portability.PortabilitySelection
 import io.github.jnesew.paudiobooks.portability.ProgressPortability
+import io.github.jnesew.paudiobooks.portability.TransferJson
+import io.github.jnesew.paudiobooks.portability.UnverifiedExportAudioException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -25,7 +26,8 @@ internal data class TransferUi(
     val busy: Boolean = false,
     val cancellable: Boolean = false,
     val preview: PortabilityPreview? = null,
-    val complete: Boolean = false
+    val complete: Boolean = false,
+    val chooseExportDestination: Boolean = false
 )
 
 /** Owns transfer preview, journal recovery and work for the library ViewModel's lifetime. */
@@ -40,22 +42,58 @@ internal class ProgressTransfer(
     private val _transfer = MutableStateFlow(TransferUi())
     val transfer = _transfer.asStateFlow()
     private var transferJob: Job? = null
+    private var preparedExport: ByteArray? = null
     fun cancelTransfer() { if (_transfer.value.cancellable) transferJob?.cancel() }
 
     fun dismissTransferPreview() { _transfer.value = _transfer.value.copy(preview = null) }
     fun dismissTransferComplete() { _transfer.value = _transfer.value.copy(complete = false) }
-    fun exportProgress(uri: Uri, controller: MediaController?, hasTrack: Boolean) {
-        if (_transfer.value.busy) return
+    fun prepareExport(controller: MediaController?, hasTrack: Boolean) {
+        if (_transfer.value.busy || preparedExport != null) return
+        if (app.transferDocuments.busy) { onError(R.string.transfer_document_busy); return }
+        _transfer.value = _transfer.value.copy(busy = true, cancellable = true)
+        transferJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                withContext(Dispatchers.IO) { requireVerifiedAudio() }
+                if (hasTrack && controller?.pauseAndSave() != true) {
+                    onError(R.string.progress_save_failed)
+                    return@launch
+                }
+                // Validate and freeze the payload before ACTION_CREATE_DOCUMENT;
+                // that picker can create a file before the app gets control again.
+                preparedExport = transferService.encode()
+                _transfer.value = _transfer.value.copy(chooseExportDestination = true)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                onError(if (failure is UnverifiedExportAudioException) R.string.transfer_needs_verification
+                    else R.string.export_prepare_failed)
+            } finally {
+                _transfer.value = _transfer.value.copy(busy = false, cancellable = false)
+            }
+        }
+    }
+
+    fun exportPickerLaunched() {
+        _transfer.value = _transfer.value.copy(chooseExportDestination = false)
+    }
+
+    fun importPickerUnavailable() = onError(R.string.picker_unavailable)
+
+    fun exportPickerUnavailable() {
+        preparedExport = null
+        onError(R.string.picker_unavailable)
+    }
+
+    fun exportProgress(uri: Uri?) {
+        val encoded = preparedExport
+        preparedExport = null
+        if (uri == null) return
+        if (encoded == null || _transfer.value.busy) { onError(R.string.export_incomplete); return }
         if (app.transferDocuments.busy) { onError(R.string.transfer_document_busy); return }
         _transfer.value = _transfer.value.copy(busy = true, cancellable = true)
         transferJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-                if (hasTrack && controller?.pauseAndSave() != true) error("save")
-                val encoded = withContext(Dispatchers.IO) {
-                    requireVerifiedAudio()
-                    transferService.encode()
-                }
                 withContext(Dispatchers.IO) {
                     check(transferJournal.edit().putBoolean("export_in_progress", true).commit())
                 }
@@ -77,11 +115,7 @@ internal class ProgressTransfer(
             }
             catch (failure: Exception) {
                 withContext(Dispatchers.IO) { transferJournal.edit().remove("export_in_progress").commit() }
-                onError(if (failure is UnverifiedLinkedAudioException) {
-                    R.string.transfer_needs_verification
-                } else {
-                    R.string.export_incomplete
-                })
+                onError(R.string.export_incomplete)
             }
             finally { _transfer.value = _transfer.value.copy(busy = false, cancellable = false) }
         }
@@ -127,12 +161,14 @@ internal class ProgressTransfer(
     }
     private suspend fun requireVerifiedAudio() {
         val library = app.library.library()
-        val unverified = app.library.books().all().any { book ->
-            library.tracks(book.id).any { track ->
+        val books = app.library.books().limited(TransferJson.MAX_BOOKS + 1)
+        require(books.size <= TransferJson.MAX_BOOKS)
+        val unverified = books.any { book ->
+            library.limitedTracks(book.id, TransferJson.MAX_TRACKS + 1).any { track ->
                 !requireNotNull(library.asset(track.assetId)).identityVerified
             }
         }
-        if (unverified) throw UnverifiedLinkedAudioException()
+        if (unverified) throw UnverifiedExportAudioException()
     }
 
     init {

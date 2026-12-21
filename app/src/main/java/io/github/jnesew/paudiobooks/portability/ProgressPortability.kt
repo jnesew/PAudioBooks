@@ -11,12 +11,16 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /** A match is only a suggestion. The caller must explicitly select each target. */
-data class PortabilityEntry(val index: Int, val displayTitle: String, val fingerprint: String, val matchingBookIds: List<String>)
+data class PortabilityEntry(val index: Int, val displayTitle: String, val fingerprint: String, val matchingBookIds: List<String>,
+    val track: Int?, val offset: Long?, val finished: Boolean, val bookmarkCount: Int, val editedFields: Int)
 data class PortabilitySelection(val entryIndex: Int, val targetBookId: String, val replaceExisting: Boolean)
-class PortabilityPreview internal constructor(val entries: List<PortabilityEntry>, internal val records: List<TransferBook>)
+class PortabilityPreview internal constructor(val entries: List<PortabilityEntry>, internal val records: List<TransferBook>,
+    val localBookmarkCounts: Map<String, Int> = emptyMap())
 internal data class TransferMark(val track: Int, val offset: Long, val note: String?, val created: Long)
 internal data class TransferProgress(val track: Int, val offset: Long, val speed: Float, val finished: Boolean, val updated: Long)
 internal data class TransferBook(val title: String, val hashes: List<String>, val sizes: List<Long>, val titleOverride: String?, val author: String?, val narrator: String?, val series: String?, val progress: TransferProgress?, val marks: List<TransferMark>, val translator: String? = null, val seriesNumber: String? = null, val includesNewCredits: Boolean = true)
+
+internal class UnverifiedExportAudioException : IllegalArgumentException("Verify linked audio before transfer")
 
 /** Version 2 adds optional contributor overrides; versions 1/2 carry no locations or grants. */
 class ProgressPortability(private val db: LibraryDatabase) {
@@ -75,8 +79,10 @@ class ProgressPortability(private val db: LibraryDatabase) {
         val candidates = db.withTransaction { db.books().limited(MAX_BOOKS + 1).also { require(it.size <= MAX_BOOKS) }.map { it.id to fingerprintSnapshot(it) } }
         PortabilityPreview(records.mapIndexed { index, item ->
             val fp = fingerprint(item)
-            PortabilityEntry(index, item.title, fp, candidates.filter { it.second == fp }.map { it.first })
-        }, records)
+            PortabilityEntry(index, item.title, fp, candidates.filter { it.second == fp }.map { it.first },
+                item.progress?.track, item.progress?.offset, item.progress?.finished == true, item.marks.size,
+                listOf(item.titleOverride, item.author, item.narrator, item.series, item.translator, item.seriesNumber).count { it != null })
+        }, records, candidates.associate { it.first to db.library().countBookmarksForPreview(it.first) })
     }
 
     /** Rechecks fingerprints under the transaction, preventing stale previews from applying to changed books. */
@@ -111,7 +117,7 @@ class ProgressPortability(private val db: LibraryDatabase) {
         val tracks = db.library().limitedTracks(book.id, MAX_TRACKS + 1)
         require(tracks.isNotEmpty() && tracks.size <= MAX_TRACKS)
         val assets = tracks.map { requireNotNull(db.library().asset(it.assetId)) }
-        require(assets.all { it.identityVerified }) { "Verify linked audio before transfer" }
+        if (assets.any { !it.identityVerified }) throw UnverifiedExportAudioException()
         val indices = tracks.mapIndexed { index, track -> track.id to index }.toMap()
         val progress = db.library().progress(book.id)?.let { p -> TransferProgress(requireNotNull(indices[p.trackId]), p.offsetMs, p.speed, p.finished, p.updatedAt) }
         require(db.library().bookmarkTextLength(book.id) <= MAX_BYTES) { "Export is too large" }

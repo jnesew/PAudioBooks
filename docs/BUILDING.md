@@ -44,6 +44,15 @@ apply to subsequent steps. It invokes the preinstalled SDK manager through
 
 ## Build variants
 
+With dependencies already cached, build the debug pair and check schema
+generation, unit tests and lint together.
+
+```sh
+./gradlew --no-daemon --offline --dependency-verification strict :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug --console plain
+```
+
+For individual variants use the following tasks.
+
 ```sh
 ./gradlew --dependency-verification strict :app:assembleDebug --console plain
 ./gradlew --dependency-verification strict :app:assembleRelease :app:assembleMinifiedValidation --console plain
@@ -57,7 +66,8 @@ apply to subsequent steps. It invokes the preinstalled SDK manager through
 
 The validation package has separate app data. It supports runtime checks of
 optimized code, but its package identity and signature differ from production.
-See [Signing](SIGNING.md) before preparing an installable release artifact.
+For hybrid release signing, run `sdkmanager "build-tools;37.0.0"` separately.
+See [Signing](SIGNING.md) for JDK and key requirements.
 
 Avoid concurrent builds against one checkout. Run heavy builds separately from
 emulator suites, and stop idle Gradle daemons with `./gradlew --stop` when finished.

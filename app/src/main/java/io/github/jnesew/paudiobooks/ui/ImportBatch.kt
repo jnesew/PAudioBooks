@@ -17,6 +17,7 @@ data class SourceSelection(
     val rootDocument: android.net.Uri? = null,
     val rootGrant: android.net.Uri? = null,
     val appendToBookId: String? = null,
+    val reviewedNarrator: String? = null,
 ) {
     fun books(): List<SourceSelection> {
         if (groups.isEmpty()) return if (files.isEmpty()) emptyList() else listOf(this)

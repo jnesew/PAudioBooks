@@ -125,7 +125,7 @@ private val darkColors = darkColorScheme(
     outline = Color(0xFF8D9A8D), outlineVariant = Color(0xFF414E43))
 internal fun paperColorScheme(dark: Boolean): ColorScheme = if (dark) darkColors else lightColors
 
-@Composable private fun PaperTheme(dark: Boolean, content: @Composable () -> Unit) {
+@Composable internal fun PaperTheme(dark: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = paperColorScheme(dark), content = content)
 }
 

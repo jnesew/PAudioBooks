@@ -253,7 +253,7 @@ class ImportCoordinator(private val db: LibraryDatabase, private val store: Priv
                         coverPath = cover,
                         addedAt = System.currentTimeMillis(),
                         importedGenre=metadata.genre, importedPublisher=metadata.publisher, importedDate=metadata.date,
-                        importedReleaseDate=metadata.releaseDate, importedDescription=metadata.description, metadataManaged=true
+                        importedReleaseDate=metadata.releaseDate, importedDescription=metadata.description, metadataManaged=true, catalog=metadata.catalog
                     )
                 )
                 if (newlyCommittedAssets.isNotEmpty()) {

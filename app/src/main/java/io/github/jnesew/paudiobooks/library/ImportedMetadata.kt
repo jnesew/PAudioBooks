@@ -12,6 +12,7 @@ internal suspend fun LibraryDatabase.refreshImportedMetadata(bookId: String, cov
     // Migrated libraries lack per-file provenance; retain their existing imported values as well as all edits.
     fun value(old: String?, incoming: String?) = if (book.metadataManaged) incoming else old ?: incoming
     books().updateMetadata(book.copy(
+        catalog = agreed.catalog,
         importedTitle=value(book.importedTitle, agreed.title), importedAuthor=value(book.importedAuthor, agreed.author),
         importedNarrator=value(book.importedNarrator, agreed.narrator), importedTranslator=value(book.importedTranslator, agreed.translator),
         importedSeries=value(book.importedSeries, agreed.series), importedSeriesNumber=value(book.importedSeriesNumber, agreed.seriesNumber),

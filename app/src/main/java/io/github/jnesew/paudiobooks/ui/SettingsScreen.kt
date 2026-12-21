@@ -69,7 +69,7 @@ internal fun SettingsPage(choice: ThemeChoice, onTheme: (ThemeChoice) -> Unit, m
             Spacer(Modifier.height(24.dp))
             Text(stringResource(R.string.audio_storage, Formatter.formatShortFileSize(context, it)))
         }
-        Spacer(Modifier.height(24.dp)); PortabilityControls(books, connection, model.progressTransfer)
+        Spacer(Modifier.height(24.dp)); PortabilityControls(books, connection, model.progressTransfer) { ids -> model.verifyLinkedBooks(ids, connection.controller) }
         TextButton(onClick = { aboutOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.about_heading)) }
     }
     if (aboutOpen) InputDialog(title = stringResource(R.string.about_heading), onDismissRequest = { aboutOpen = false }, content = { AboutContent(showHeading = false) }, actions = { TextButton(onClick = { aboutOpen = false }) { Text(stringResource(R.string.done)) } })

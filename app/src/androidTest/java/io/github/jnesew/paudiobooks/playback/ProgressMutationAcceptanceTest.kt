@@ -80,11 +80,32 @@ class ProgressMutationAcceptanceTest {
             assertEquals(SessionResult.RESULT_SUCCESS, command(PlaybackService.SEEK_TRACK_POSITION, Bundle().apply {
                 putString(PlaybackService.BOOK_ID, b); putString(PlaybackService.TRACK_ID, tb); putLong(PlaybackService.TRACK_POSITION_MS, 4000)
             }).resultCode)
+            assertEquals(4000L, app.library.library().progress(b)!!.offsetMs)
             await("Explicit stable-track seek") { main { controller!!.currentPosition == 4000L } }
             assertFalse("Overview seek must preserve pause", main { controller!!.playWhenReady })
             assertEquals(SessionResult.RESULT_ERROR_BAD_VALUE, command(PlaybackService.SEEK_TRACK_POSITION, Bundle().apply {
                 putString(PlaybackService.BOOK_ID, a); putString(PlaybackService.TRACK_ID, tb); putLong(PlaybackService.TRACK_POSITION_MS, 2000)
             }).resultCode)
+            val sql = app.library.openHelper.writableDatabase
+            sql.execSQL("CREATE TRIGGER reject_test_seek BEFORE INSERT ON reading_state " +
+                "WHEN NEW.bookId = '$b' BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END")
+            try {
+                assertEquals(SessionError.ERROR_IO, command(PlaybackService.SEEK_TRACK_POSITION, Bundle().apply {
+                    putString(PlaybackService.BOOK_ID, b)
+                    putString(PlaybackService.TRACK_ID, tb)
+                    putLong(PlaybackService.TRACK_POSITION_MS, 6000)
+                }).resultCode)
+                await("Save failure visible") { main { controller.sessionExtras.getBoolean(PlaybackService.SAVE_FAILED) } }
+                main { controller.play() }
+                Thread.sleep(500)
+                assertFalse(main { controller.playWhenReady })
+                assertEquals(4000L, app.library.library().progress(b)!!.offsetMs)
+            } finally {
+                sql.execSQL("DROP TRIGGER reject_test_seek")
+                command(PlaybackService.RETRY_SAVE)
+            }
+            await("Retry saved") { main { !controller.sessionExtras.getBoolean(PlaybackService.SAVE_FAILED) } }
+            assertEquals(6000L, app.library.library().progress(b)!!.offsetMs)
             assertEquals("Keep translator", app.library.books().get(b)!!.translatorOverride)
             assertEquals("2.5", app.library.books().get(b)!!.seriesNumberOverride)
             assertEquals(listOf(Bookmark(mark, b, tb, 4000, "Keep reset note", 456)), app.library.library().bookmarks(b))

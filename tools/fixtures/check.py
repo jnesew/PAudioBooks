@@ -68,12 +68,29 @@ def main() -> None:
     directory = Path(sys.argv[1])
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     check_mp4_layout(directory, manifest)
+    for name in ("xiph.flac", "xiph.ogg", "xiph-opus.ogg"):
+        times = sorted(float(c["start_time"]) for c in probe(directory / name)["chapters"])
+        if times != [0, 4.125]:
+            raise ValueError(f"{name}: unexpected Xiph chapter starts {times}")
+    for name, artist, album_artist, composer in [
+        ("accessible.mp3", "Zoe Writer", "Rae Reader", "Ty Technician"),
+        ("musicbrainz.mp3", "Zoe Writer read by Rae Reader", "Zoe Writer", "Other"),
+        ("shelf.mp3", "Zoe Writer", "Zoe Writer", "Rae Reader"),
+    ]:
+        tags = probe(directory / name)["format"]["tags"]
+        if (tags["artist"], tags["album_artist"], tags["composer"]) != (artist, album_artist, composer):
+            raise ValueError(f"{name}: unexpected credits {tags}")
+    ordinary = probe(directory / "ordinary.m4b")["format"]["tags"]
+    if ordinary.get("description") != "Short synopsis" or ordinary.get("synopsis") != "Full synopsis":
+        raise ValueError("Missing ordinary M4B descriptions")
     for name in manifest["metadata_files"]:
         result = probe(directory / name)
         streams = subprocess.run(["ffprobe","-v","error","-show_streams","-of","json",str(directory/name)],capture_output=True,text=True,check=True)
         tags = {k.upper():v for k,v in result["format"].get("tags",{}).items()}
         for stream in json.loads(streams.stdout)["streams"]:
             tags.update({k.upper():v for k,v in stream.get("tags",{}).items()})
+        if tags.get("ASIN") != "B000TEST01" or tags.get("ORIGINAL_PUBLICATION_DATE") != "1986-03":
+            raise ValueError(f"{name}: missing catalog tags {tags}")
         if tags.get("ALBUM") != "Shared Book" or tags.get("GENRE") != "Fiction":
             raise ValueError(f"{name}: missing album or genre {tags}")
         if not all(word in tags.get("DESCRIPTION", tags.get("COMMENT", "")) for word in ("Synthetic", "description")):

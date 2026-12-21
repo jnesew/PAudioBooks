@@ -83,9 +83,11 @@ input, unknown sizes, interrupted copy, and full storage cause recoverable state
   progress checkpoints, completion, and paused restoration.
 - Deliver now-playing and mini player; wire every entry point through one session.
 
-Exit: first play through screen lock, headset actions, Activity dismissal, pause,
-process kill, reopening, and book switching preserves expected position. No duplicate
-players, permission dialog, remote source, or unsolicited playback on restore.
+Exit: playback continues after going Home or locking the screen. Swiping the app
+away in Recents saves the position, stops playback, and clears the sleep timer.
+Headset actions, pause, process kill, reopening, and book switching preserve the
+expected position. No duplicate players, permission dialog, remote source, or
+unsolicited playback on restore.
 
 ## 4. Listening tools and accessible polish
 
@@ -129,7 +131,7 @@ requires revalidating affected criteria.
 | E05 | storage recovery: denial, revoked/missing/changed source, cancellation, low space and interrupted work preserve committed data |
 | E06 | library/data: ordering/grouping, duplicate review, search/filter/sort, override preservation, reference-safe removal and repair |
 | E07 | durable playback: restore paused IDs/speed/position after live kill, force-stop and reboot; ordered writes |
-| E08 | shutdown/idle: playback survives Activity dismissal, paused recreation retains media, true ten-minute expiry releases resources |
+| E08 | Playback continues on the Home screen. A Recents swipe saves progress, stops playback, and clears the timer. Activity recreation retains paused media. The service releases resources after ten minutes idle without a UI controller. |
 | E09 | timelines/controls: multi-file/disc order, unknown/differing/>24h duration, exact boundaries, undo and skip |
 | E10 | background/audio/tools: screen-off/Doze, monotonic timers, focus/noisy handling, privacy, speed and no reconnect autoplay |
 | E11 | editing/transfer: bounded explicit preview/conflicts/fingerprint mapping, stable notes/overrides and safe delayed saves |
@@ -150,7 +152,7 @@ requires revalidating affected criteria.
 | Formats | CBR/VBR MP3; AAC-LC M4B/M4A QuickTime/Nero/both/no chapters; ID3 CHAP/CTOC; FLAC; Ogg Vorbis/Opus; WAV PCM; unsupported codec |
 | Timelines | Multiple discs/files, 2/10 filename order, differing durations, >24-hour synthetic book, unknown duration, final chapter boundary, seek exactly at a track boundary |
 | Storage | Picker cancel/denial, revoked temporary grant, unknown size, mislabeled MIME, ejected source during copy, low space, corrupt owned asset, interrupted journal reconciliation |
-| Lifecycle | Rotation, Activity recreation/dismissal, screen off, Doze, process kill, user force-stop, reboot, restart paused, concurrent seek/book switch checkpoints |
+| Lifecycle | Rotation, Activity recreation, Home, app switching, Recents swipe during playback, buffering or transient focus loss, screen off, Doze, process kill, user force-stop, reboot, restart paused, concurrent seek/book switch checkpoints |
 | Audio | Wired/Bluetooth transport via OS, unplug/disconnect pause, focus interruption, speed/pitch, book transitions, timer while screen off and at non-1× speed |
 | Privacy | Three platform permissions plus audited app-scoped signature protection; backups/transfers excluded; logs redacted; external URI/controller abuse rejected; no hidden sync |
 | Accessibility | TalkBack focus/order/actions, 200% font size, RTL, contrast in Light and Dark, 48 dp targets, keyboard/switch actions, landscape, small display and tablet |

@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import zlib
 from pathlib import Path
-from metadata import id3_fixture, flac_fixture, mp4_fixture, relocate_mdta_fixture
+from metadata import CATALOG, id3_fixture, flac_fixture, mp4_fixture, relocate_mdta_fixture
 
 
 def run(*args: str) -> None:
@@ -218,12 +218,26 @@ title=Third
                 "-metadata:s:v", "title=Cover", "-metadata:s:v", "comment=Cover (front)",
                 str(output / name))
 
+        for name, artist, album_artist, composer in [
+            ("accessible.mp3", "Zoe Writer", "Rae Reader", "Ty Technician"),
+            ("musicbrainz.mp3", "Zoe Writer read by Rae Reader", "Zoe Writer", "Other"),
+            ("shelf.mp3", "Zoe Writer", "Zoe Writer", "Rae Reader"),
+        ]:
+            run(*common, "-c:a", "libmp3lame", "-id3v2_version", "3",
+                "-metadata", "title=Opening", "-metadata", "album=Shared Book",
+                "-metadata", "artist=" + artist, "-metadata", "album_artist=" + album_artist,
+                "-metadata", "composer=" + composer, "-metadata", "genre=Drama;Fantasy//Epic / Mystery", str(output/name))
+        for name, codec in [("xiph.flac", "flac"), ("xiph.ogg", "libvorbis"), ("xiph-opus.ogg", "libopus")]:
+            run(*common, "-c:a", codec, "-metadata", "ARTIST=Zoe Writer", "-metadata", "PERFORMER=Rae Reader",
+                "-metadata", "CHAPTER002NAME=Second", "-metadata", "CHAPTER002=00:00:04.125",
+                "-metadata", "CHAPTER001=00:00:00.000", "-metadata", "CHAPTER001NAME=First", str(output/name))
+        catalog_args = [arg for key, value in CATALOG.items() for arg in ("-metadata", f"{key}={value}")]
         for name,codec in (("metadata-vorbis.ogg","libvorbis"),("metadata-opus.ogg","libopus")):
-            run(*common,"-c:a",codec,"-metadata","album=Shared Book","-metadata","artist=Doe, Jane",
+            run(*common,"-c:a",codec,*catalog_args,"-metadata","album=Shared Book","-metadata","artist=Doe, Jane",
                 "-metadata","PERFORMER=Reader One","-metadata","PUBLISHER=Synthetic Press",
                 "-metadata","GENRE=Fiction","-metadata","DATE=2020-02",
                 "-metadata","DESCRIPTION=Synthetic description\nSecond line",str(output/name))
-        run(*common,"-c:a","aac","-movflags","use_metadata_tags",
+        run(*common,"-c:a","aac","-movflags","use_metadata_tags",*catalog_args,
             "-metadata","album=Shared Book","-metadata","artist=Doe, Jane",
             "-metadata","narrator=Reader One","-metadata","translator=Translator One",
             "-metadata","series=Explicit Series","-metadata","series-part=2.5",
@@ -237,6 +251,7 @@ title=Third
     id3_fixture(output/"chapters.mp3",output/"metadata-fallback.mp3",4,True)
     flac_fixture(output/"no-chapters.flac",output/"metadata.flac")
     mp4_fixture(output/"no-chapters.m4a",output/"metadata.m4b")
+    mp4_fixture(output/"no-chapters.m4a",output/"ordinary.m4b",ordinary=True)
     mp4_fixture(output/"no-chapters.m4a",output/"metadata-movement.m4b",True)
     mp4_variants(output / "chapters-both.m4b", output)
     corrupt_id3_chapter(output / "chapters.mp3", output / "chapters-invalid.mp3")

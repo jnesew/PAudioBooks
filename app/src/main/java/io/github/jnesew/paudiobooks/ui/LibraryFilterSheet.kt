@@ -27,35 +27,49 @@ import io.github.jnesew.paudiobooks.R
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryFilterSheet(
-    genres: Set<String>, authors: Set<String>, genreOptions: List<LibraryFacetOption>,
-    authorOptions: List<LibraryFacetOption>, matchingBooks: Int, onDismiss: () -> Unit,
+    selection: FacetSelection, options: Map<LibraryFacet, List<LibraryFacetOption>>,
+    matchingBooks: Int, onDismiss: () -> Unit,
     onToggle: (LibraryFacet, String) -> Unit, onClear: () -> Unit
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var genreQuery by rememberSaveable { mutableStateOf("") }
-    var authorQuery by rememberSaveable { mutableStateOf("") }
-    val genreList = rememberLazyListState()
-    val authorList = rememberLazyListState()
-    val field = if (tab == 0) LibraryFacet.GENRE else LibraryFacet.AUTHOR
-    val selected = if (tab == 0) genres else authors
-    val query = if (tab == 0) genreQuery else authorQuery
-    val missing = stringResource(if (tab == 0) R.string.no_genre else R.string.no_author)
-    val choices = (if (tab == 0) genreOptions else authorOptions).filter {
-        librarySearchKey(it.label ?: missing).contains(librarySearchKey(query))
-    }
+    val fields = options.keys.toList()
+    var current by rememberSaveable { mutableStateOf(LibraryFacet.GENRE) }
+    val tab = fields.indexOf(current).coerceAtLeast(0)
+    val field = fields[tab]
+    val selected = selection[field]
+    val queries = LibraryFacet.entries.associateWith { rememberSaveable { mutableStateOf("") } }
+    val lists = LibraryFacet.entries.associateWith { rememberLazyListState() }
+    var query by queries.getValue(field)
+    val missing = stringResource(when (field) {
+        LibraryFacet.GENRE -> R.string.no_genre
+        LibraryFacet.AUTHOR -> R.string.no_author
+        else -> R.string.catalog_unknown
+    })
+    val choices = options.getValue(field).map {
+        it.copy(label = it.label?.let { label -> catalogLabel(field, label) } ?: missing)
+    }.filter { librarySearchKey(it.label.orEmpty()).contains(librarySearchKey(query)) }
     val title = stringResource(R.string.library_filters)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState,
-        modifier = Modifier.fillMaxHeight(.92f).semantics { paneTitle = title }) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+        modifier = Modifier.semantics { paneTitle = title },
+        contentWindowInsets = { WindowInsets.safeDrawing }) {
+        // Size the content, not the sheet's anchor/offset layout. The modal
+        // then measures the panel at its natural height and docks it at the bottom.
+        BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight(.86f)) {
             // Keep the tabs and Close reachable even above a large landscape keyboard.
             val compact = maxHeight < 400.dp
             Column(Modifier.fillMaxSize()) {
                 if (!compact) FilterSheetHeader(matchingBooks, onClear, onDismiss)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    PrimaryTabRow(selectedTabIndex = tab, modifier = Modifier.weight(1f)) {
-                        listOf(R.string.filter_genres to genres.size, R.string.filter_authors to authors.size).forEachIndexed { index, (label, count) ->
-                            Tab(selected = tab == index, onClick = { tab = index }, text = {
+                    val tabs: @Composable () -> Unit = {
+                        fields.forEachIndexed { index, item ->
+                            val count = selection[item].size
+                            val label = when (item) {
+                                LibraryFacet.GENRE -> R.string.filter_genres
+                                LibraryFacet.AUTHOR -> R.string.filter_authors
+                                LibraryFacet.LANGUAGE -> R.string.catalog_language
+                                LibraryFacet.ABRIDGEMENT -> R.string.catalog_abridgement
+                            }
+                            Tab(selected = tab == index, onClick = { current = item }, text = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(stringResource(label))
                                     if (count > 0) Badge(containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -64,14 +78,20 @@ internal fun LibraryFilterSheet(
                             })
                         }
                     }
+                    if (fields.size == 2) {
+                        PrimaryTabRow(selectedTabIndex = tab, modifier = Modifier.weight(1f), tabs = tabs)
+                    } else {
+                        PrimaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp,
+                            modifier = Modifier.weight(1f), tabs = tabs)
+                    }
                     if (compact) IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, stringResource(R.string.close)) }
                 }
-                if (!compact) FacetSearch(field, query) { if (tab == 0) genreQuery = it else authorQuery = it }
-                LazyColumn(Modifier.fillMaxWidth().weight(1f), state = if (tab == 0) genreList else authorList,
+                if (!compact) FacetSearch(field, query) { query = it }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), state = lists.getValue(field),
                     contentPadding = PaddingValues(bottom = 16.dp)) {
                     if (compact) item(key = "search") {
                         FilterSheetHeader(matchingBooks, onClear, null)
-                        FacetSearch(field, query) { if (tab == 0) genreQuery = it else authorQuery = it }
+                        FacetSearch(field, query) { query = it }
                     }
                     if (choices.isEmpty()) item { Text(stringResource(R.string.no_matches), Modifier.padding(24.dp)) }
                     items(choices, key = { it.key }) { option ->
@@ -107,9 +127,29 @@ private fun FilterSheetHeader(matchingBooks: Int, onClear: () -> Unit, onDismiss
 @Composable
 private fun FacetSearch(field: LibraryFacet, query: String, onQuery: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(if (field == LibraryFacet.GENRE) R.string.genres_match_any else R.string.authors_match_any),
+        Text(stringResource(when (field) {
+            LibraryFacet.GENRE -> R.string.genres_match_any
+            LibraryFacet.AUTHOR -> R.string.authors_match_any
+            else -> R.string.catalog_match_any
+        }),
             style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(query, { onQuery(it.take(512)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(if (field == LibraryFacet.GENRE) R.string.find_genre else R.string.find_author)) })
+            label = { Text(stringResource(when (field) {
+                LibraryFacet.GENRE -> R.string.find_genre
+                LibraryFacet.AUTHOR -> R.string.find_author
+                else -> R.string.catalog_find
+            })) })
     }
+}
+
+@Composable
+internal fun catalogLabel(field: LibraryFacet, value: String): String = when (field) {
+    LibraryFacet.LANGUAGE -> java.util.Locale.forLanguageTag(value)
+        .getDisplayLanguage(androidx.compose.ui.platform.LocalConfiguration.current.locales[0]).ifBlank { value }
+    LibraryFacet.ABRIDGEMENT -> when (value) {
+        "abridged" -> stringResource(R.string.catalog_abridged)
+        "unabridged" -> stringResource(R.string.catalog_unabridged)
+        else -> value
+    }
+    else -> value
 }

@@ -59,7 +59,9 @@
     <string name="add_bookmark">Add bookmark</string>
     <string name="chapter_scope">Chapter</string>
     <string name="book_scope">Book</string>
-    <string name="seek_scope">Seek scope</string>
+    <string name="timeline_label">Timeline</string>
+    <string name="no_bookmarks_yet">No bookmarks yet</string>
+    <string name="no_bookmarks_hint">Tap the bookmark button in the player to save your place.</string>
     <string name="seek_position">Position</string>
     <string name="seek_accessible_value">%1$s of %2$s</string>
     <string name="back_seconds">Back 10 seconds</string>
@@ -87,7 +89,7 @@
     <string name="about">About</string>
     <string name="version">PAudioBooks %1$s</string>
 <plurals name="files_selected"><item quantity="one">%1$d file selected</item><item quantity="other">%1$d files selected</item></plurals>
-    <string name="other_files">Show other files</string>
+    <string name="other_files">Show all file types</string>
 <plurals name="minutes"><item quantity="one">%1$d minute</item><item quantity="other">%1$d minutes</item></plurals>
     <string name="end_of_chapter">End of chapter</string>
     <string name="cancel_sleep_timer">Stop timer</string>
@@ -108,11 +110,12 @@
 <string name="edit_failed">Could not save book details. Try again.</string>
 <string name="progress_transfer">Progress transfer</string>
 <string name="export_progress">Export progress</string><string name="import_progress">Import progress</string>
-<string name="export_explanation">Save titles, audio fingerprints, progress, bookmarks, and edited details to a file you choose. Audio files and document permissions are not included. Playback will pause to save current progress.</string>
+<string name="export_explanation">Save your progress, bookmarks, and book edits. The file is unencrypted and may contain private notes. It excludes audio and file permissions. Playback pauses to save your place.</string>
 <string name="import_explanation">Choose a previously exported progress file. You can review matching books and select which local details to replace.</string>
 <string name="continue_label">Continue</string><string name="working">Working</string><string name="transfer_complete">Transfer complete</string>
-<string name="review_progress">Review progress</string><string name="replace_explanation">Choose a local book for each imported record you want to restore. Applying replaces that book’s current progress, bookmarks, and edited details. Unselected books stay unchanged. Matching uses audio fingerprints.</string>
-<string name="no_matching_copy">No matching local audio</string><string name="skip_this_book">Skip this book</string><string name="replace_selected">Replace selected</string>
+<string name="review_progress">Review progress</string><string name="replace_explanation">Choose a local book for each imported record you want to restore. Applying replaces that book’s current progress, bookmarks, and edited details. Other books stay unchanged.</string>
+<string name="no_matching_copy">No verified match. Add the original audio, verify it in Audio files, then try importing again.</string>
+<string name="export_prepare_failed">Could not prepare the progress export. No file was created.</string><string name="skip_this_book">Skip this book</string><string name="replace_selected">Replace selected</string>
 <string name="portability_failed">Could not transfer progress. Check the file and try again.</string>
 <string name="sort_books">Sort</string><string name="choose_cover">Choose cover</string>
     <string name="reset_cover">Reset cover</string>

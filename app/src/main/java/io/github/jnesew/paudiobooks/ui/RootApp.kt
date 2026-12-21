@@ -37,7 +37,28 @@ fun RootApp(choice: ThemeChoice, model: LibraryViewModel, onTheme: (ThemeChoice)
     var destination by rememberSaveable { mutableStateOf(Destination.LIBRARY) }
     var selectedBook by rememberSaveable { mutableStateOf<String?>(null) }
     var fullPlayer by rememberSaveable { mutableStateOf(false) }
+    var libraryQuery by rememberSaveable { mutableStateOf("") }
+    var librarySearchOpen by rememberSaveable { mutableStateOf(false) }
+    val libraryScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val playback = rememberPlaybackConnection()
+    var lastActive by rememberSaveable { mutableStateOf<String?>(null) }
+    // Only restore on a fresh connection. Explicit unload commands must stay unloaded.
+    LaunchedEffect(playback.controller) {
+        val connected = playback.controller ?: return@LaunchedEffect
+        val current = playback.state.bookId
+        if (current != null) lastActive = current
+        else if ((fullPlayer || lastActive != null) && connected.currentMediaItem == null) {
+            val restore = lastActive ?: selectedBook
+            if (restore == null || !connected.loadBook(restore)) {
+                lastActive = null
+                fullPlayer = false
+                model.showError(R.string.playback_failed)
+            }
+        }
+    }
+    LaunchedEffect(playback.state.bookId) {
+        if (playback.controller != null) lastActive = playback.state.bookId
+    }
     val scope = rememberCoroutineScope()
     val bookScope by model.seekScopeBook.collectAsStateWithLifecycle()
     LaunchedEffect(playback.state.bookId) { model.syncSeekScope(playback.state.bookId) }
@@ -102,6 +123,7 @@ fun RootApp(choice: ThemeChoice, model: LibraryViewModel, onTheme: (ThemeChoice)
         PlayerScreen(details, playback, model.bookmarkDrafts, bookScope, model::setSeekScope, onClose = { fullPlayer = false }, onError = model::showError)
     } else {
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val windowWidth = maxWidth
             val wide = maxWidth >= 600.dp
             Row(Modifier.fillMaxSize()) {
                 if (wide) NavigationRail {
@@ -118,47 +140,66 @@ fun RootApp(choice: ThemeChoice, model: LibraryViewModel, onTheme: (ThemeChoice)
                         }
                     }
                 }) { padding ->
-                    when {
-                        destination == Destination.SETTINGS -> SettingsPage(choice, onTheme, Modifier.padding(padding), model::showError, books, playback, model)
-                        selectedBook != null -> BookPage(details, playback.state, Modifier.padding(padding), model.bookmarkDrafts,
-                            controllerReady = playback.controller != null,
-                            onSeek = { id, trackId, offset ->
-                                val c = playback.controller
-                                val success = c != null && (playback.state.bookId == id || c.loadBook(id)) &&
-                                    c.command(PlaybackService.SEEK_TRACK_POSITION, Bundle().apply {
-                                        putString(PlaybackService.BOOK_ID, id); putString(PlaybackService.TRACK_ID, trackId)
-                                        putLong(PlaybackService.TRACK_POSITION_MS, offset)
-                                    })
-                                if (!success) model.showError(R.string.playback_failed)
-                                success
-                            },
-                            onMark = { id, finished -> model.setFinished(id, finished, playback.controller) },
-                            onCover = model::setCover, onResetCover = model::resetCover,
-                            onRepair = { id, uris -> model.repairBook(id, uris, playback.controller, playback.state.bookId) },
-                            onVerify = { id -> model.verifyLinkedBook(id,playback.controller) },
-                            onRescan = model::rescanBook,
-                            onReadMetadata = { id -> model.readLinkedMetadata(id,playback.controller) },
-                            onRetry = { id -> scope.launch { if (playback.controller?.loadBook(id)==true) fullPlayer=true else model.showError(R.string.playback_failed) } },
-                            onReauthorize = { id,uri -> model.reauthorizeBook(id,uri,playback.controller,playback.state.bookId) },
-                            onBack = { selectedBook = null }, onPlay = { selectedBook?.let(play) },
-                            onRemove = { id -> scope.launch {
-                                executeBookRemoval(
-                                    bookId = id,
-                                    activeBookId = playback.state.bookId,
-                                    controller = playback.controller,
-                                    removeBook = model::removeBook,
-                                    showError = model::showError,
-                                    onSuccess = { selectedBook = null }
-                                )
-                            } }, onError = model::showError)
-                        else -> LibraryPage(books, Modifier.padding(padding), onAdd = { adding = true },
-                            activeBookId = playback.state.bookId, onBook = { selectedBook = it }, onContinue = { id ->
+                    val split = windowWidth >= 1000.dp && destination == Destination.LIBRARY && selectedBook != null
+                    val showLibrary: @Composable (Modifier) -> Unit = { pane ->
+                        LibraryPage(books, pane, columns = if (split) 2 else ((windowWidth.value - 80) / 210).toInt().coerceIn(2, 6), scroll = libraryScroll, onAdd = { adding = true },
+                            activeBookId = playback.state.bookId, query = libraryQuery,
+                            searchOpen = librarySearchOpen, onQuery = { libraryQuery = it },
+                            onToggleSearch = {
+                                librarySearchOpen = !librarySearchOpen
+                                if (!librarySearchOpen) libraryQuery = ""
+                            }, onBook = { selectedBook = it }, onContinue = { id ->
                                 selectedBook = id
                                 if (playback.state.bookId == id) fullPlayer = true else scope.launch {
                                     if (playback.controller?.loadBook(id) == true) fullPlayer = true
                                     else model.showError(R.string.playback_failed)
                                 }
                             })
+                    }
+                    val showBook: @Composable (Modifier) -> Unit = { pane ->
+                        key(selectedBook) {
+                            BookPage(details?.takeIf { it.book.id == selectedBook }, playback.state, pane, model.bookmarkDrafts,
+                                controllerReady = playback.controller != null,
+                                onSeek = { id, trackId, offset ->
+                                    val c = playback.controller
+                                    val success = c != null && (playback.state.bookId == id || c.loadBook(id)) &&
+                                        c.command(PlaybackService.SEEK_TRACK_POSITION, Bundle().apply {
+                                            putString(PlaybackService.BOOK_ID, id); putString(PlaybackService.TRACK_ID, trackId)
+                                            putLong(PlaybackService.TRACK_POSITION_MS, offset)
+                                        })
+                                    if (!success) model.showError(R.string.playback_failed)
+                                    success
+                                },
+                                onMark = { id, finished -> model.setFinished(id, finished, playback.controller) },
+                                onCover = model::setCover, onResetCover = model::resetCover,
+                                onRepair = { id, uris -> model.repairBook(id, uris, playback.controller, playback.state.bookId) },
+                                onVerify = { id -> model.verifyLinkedBook(id,playback.controller) },
+                                onRescan = model::rescanBook,
+                                onReadMetadata = { id -> model.readLinkedMetadata(id,playback.controller) },
+                                onRetry = { id -> scope.launch { if (playback.controller?.loadBook(id)==true) fullPlayer=true else model.showError(R.string.playback_failed) } },
+                                onReauthorize = { id,uri -> model.reauthorizeBook(id,uri,playback.controller,playback.state.bookId) },
+                                onBack = { selectedBook = null }, onPlay = { selectedBook?.let(play) },
+                                onRemove = { id -> scope.launch {
+                                    executeBookRemoval(
+                                        bookId = id,
+                                        activeBookId = playback.state.bookId,
+                                        controller = playback.controller,
+                                        removeBook = model::removeBook,
+                                        showError = model::showError,
+                                        onSuccess = { selectedBook = null }
+                                    )
+                                } }, onError = model::showError)
+                        }
+                    }
+                    when {
+                        destination == Destination.SETTINGS -> SettingsPage(choice, onTheme, Modifier.padding(padding), model::showError, books, playback, model)
+                        split -> Row(Modifier.padding(padding)) {
+                            showLibrary(Modifier.weight(1f))
+                            VerticalDivider()
+                            showBook(Modifier.weight(1f))
+                        }
+                        selectedBook != null -> showBook(Modifier.padding(padding))
+                        else -> showLibrary(Modifier.padding(padding))
                     }
                 }
             }

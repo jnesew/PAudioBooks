@@ -27,13 +27,42 @@ space remains the page surface. Full-player/details artwork keeps its aspect
 ratio within bounded dimensions; cap player art at 300dp and, in windows at least
 600dp wide, at 35% of window height. Use local square placeholders for missing art.
 
+Retain library scroll position across navigation. Use adaptive grid columns and
+side-by-side library and book details when both have room. Continue listening
+uses the same in-progress rule as the status filter, including later tracks.
+
 One Filters button carries active state and selected-value count. Its sheet has
-fixed Genres / Authors tabs, search, independently scrolling choices, a result
+Genres / Authors tabs above search, independently scrolling choices, a result
 count below the title, and Clear all inside. Apply selections live; all dismissal
-methods keep them. No library tag row or Apply footer. Choices derive from local
-metadata. Split genres on commas, retaining periods/ampersands; split only clear
-full-name author lists and retain ambiguous credits such as Doe, Jane. Persist
-selections; combine them with search/status for both grid and list.
+methods keep them. Dock the panel at the bottom with its surface behind the
+system navigation area and its controls inside safe insets. No library tag row
+or Apply footer. Mark the current Sort option with a checkmark and expose
+its selected state through Android accessibility. Choices derive from local
+metadata. Split genres on commas, semicolons and slashes. Keep an unspaced
+single-slash compound available as a whole too. Retain periods and ampersands.
+Split only clear full-name author lists and retain ambiguous credits such as
+Doe, Jane. Persist selections and combine them with search/status for both
+grid and list.
+
+During bulk review offer the album artist as an optional narrator when the
+artist and album artist differ and there is no stronger reader credit. Show
+the default alongside the choice. Use distinct track titles on file boundaries.
+
+## Adaptive full player
+
+Use [available Compose space](https://developer.android.com/develop/ui/compose/layouts/adaptive/support-different-display-sizes)
+inside safe insets. At 600dp or wider with more width than height, place the
+header, cover and metadata beside the timeline and controls. Otherwise stack
+them. Center the control group within 480dp. Anchor transport above utilities
+in the lower part of the window, independent of title wrapping and Undo.
+Shrink artwork first, then scroll overflowing text. Allow scrolling in constrained
+windows. Keep Play and both timed skips together even when chapter buttons
+need a separate row.
+
+Use compact, regular and spacious Play targets of 64/72/80dp and timed skips
+of 48/56/64dp as space permits. Chapter and utility targets grow from 48 to
+56dp on spacious layouts. Preserve [minimum touch targets](https://developer.android.com/develop/ui/compose/accessibility/api-defaults)
+and accessible skip names. Let time values wrap onto separate lines.
 
 ## Time, transport, and chapters
 
@@ -42,7 +71,7 @@ starting, speed-adjusted time left in progress, Finished after completion, and a
 honest unknown state when duration is unavailable. Keep full media duration in
 Book information. Player and chapter readouts retain exact media times.
 
-Chapter / Book changes seek-bar range only. Default to Chapter on loading a book;
+Label the Chapter / Book switch Timeline; it changes seek-bar range only. Default to Chapter on loading a book;
 retain the scope within the session. Disable Book if total duration is unknown.
 Switching scope never seeks, changes speed, or stops at a chapter boundary.
 Transport uses previous chapter, back 10 s, play/pause, forward 30 s, next chapter;
@@ -65,7 +94,9 @@ scrolling keeps headings, fields, and actions reachable at 200% text with the IM
 Use native pane/heading semantics. Destructive confirmations commit only through
 the explicit action; running jobs retain their real cancellation/ownership rules.
 
-Bookmark rows jump by position, with Edit note and Remove in separate overflow.
+An empty Bookmarks sheet explains how to add a bookmark from the player.
+Keep a visible Close action. Bookmark rows jump by position, with Edit note and
+Remove in separate overflow.
 Closing a note editor never saves or seeks. Retain session drafts, including a new
 bookmark's captured position or an edited bookmark's identity. Cancel discards;
 Save commits. During a pending save guard dismissal and show Saving; failure keeps
@@ -81,6 +112,7 @@ The service-confirmed value is authoritative and changing speed never starts or
 pauses playback. Settings uses the same controls for Default speed, affecting
 books without a remembered speed while preserving loaded/remembered book speeds.
 
+Show the active timer mode and remaining countdown in the Sleep dialog.
 Sleep offers wrapping presets, End of chapter, custom Minutes/Start for 1–1,440
 whole minutes, and Stop timer only while active. Closing changes no timer. Show
 range errors and keep all actions reachable above the keyboard. The timer belongs
@@ -88,14 +120,23 @@ to the service; do not invent a countdown from picker state.
 
 ## Book information and Audio files
 
-Book information shows plain description, then available genre, publisher, valid
-explicit release date, and full duration. Omit missing fields and ambiguous generic
+Keep library rows and the player unchanged. Add Language and Abridgement
+to the existing filter tabs only when tagged or selected. Keep tabs scrollable
+when needed. Combine these choices with existing filters and persist them.
+Book information shows subtitle, plain description, language, abridgement,
+genre, publisher, explicit original publication and audiobook release dates
+with separate labels, ISBNs, ASIN, copyright and full duration. Omit missing fields and ambiguous generic
 DATE. Localize valid year/month/day precision without inventing missing parts.
 Keep the existing Paper dialog, 560dp maximum width, 24dp content inset, natural
 wrapping, and merged short label/value accessibility groups.
 
 A bottom Audio files row opens storage mode/consequence, availability, formats,
-file count/size, and maintenance. Read metadata appears when pending; Verify audio
+file count/size, and maintenance. Use recognizable names for recognized audio
+formats, not raw MIME strings, and don't guess a format from missing metadata.
+Show tagged track and disc totals separately from file count. Show per-disc
+track totals for multidisc books when available. Offer Read book details for
+pending reads and Refresh book details for existing books. Confirm before
+reading, retain edits and allow another pass on incomplete books. Verify audio
 for linked books and Rescan folder for folder books remain here. Only one native
 Dialog page is visible; page changes scroll to the heading and survive recreation.
 Back/outside/system Back from Audio files returns to Book information; those exits
@@ -123,7 +164,7 @@ is reopenable from Add books, and must not block existing books.
 
 Folder rescans review only the book subtree. Retain old order/history and append
 explicitly reviewed additions. Show missing/changed sources for recovery without
-deleting records. Explicit Read metadata has progress/cancel and an honest pending
+deleting records. Explicit Read book details has progress/cancel and an honest pending
 count, distinct from full identity verification. Explain any loaded-target pause;
 unrelated playback continues. See [Architecture](../ARCHITECTURE.md) for ownership
 and identity checks, including repair of existing private assets.
@@ -131,7 +172,9 @@ and identity checks, including repair of existing private assets.
 Settings defaults to System theme, 1.00× default speed, 10 s / 30 s skips, smart
 rewind off, and lock-screen details on. Theme changes preserve playback/navigation.
 Storage omits zero private-audio usage; actual retained audio is Audio stored in app.
-Progress transfer is explicit with preview/conflicts and privacy explanation.
+Audio files shows verification status. Offer batch verification of outstanding
+books before export. Compare local and incoming progress and bookmark counts
+before replacement. Progress transfer is explicit with preview/conflicts and privacy explanation.
 Its Working dialog offers Cancel during document read/export preparation and I/O;
 Back/outside dismissal cancels that work too. Applying an approved replacement
 transaction remains non-dismissible. A timeout returns to the screen with recovery

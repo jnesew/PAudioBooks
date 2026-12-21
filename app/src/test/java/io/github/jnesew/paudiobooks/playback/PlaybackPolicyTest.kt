@@ -9,6 +9,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackPolicyTest {
+    @Test fun requestedPlaybackSurvivesSuppressionOrBufferingButNotEndOrIdle() {
+        assertTrue(PlaybackPolicy.hasPlaybackIntent(playWhenReady = true, idle = false, ended = false))
+        assertFalse(PlaybackPolicy.hasPlaybackIntent(playWhenReady = false, idle = false, ended = false))
+        assertFalse(PlaybackPolicy.hasPlaybackIntent(playWhenReady = true, idle = true, ended = false))
+        assertFalse(PlaybackPolicy.hasPlaybackIntent(playWhenReady = true, idle = false, ended = true))
+    }
 
     @Test
     fun genuineUiControllerClassification() {

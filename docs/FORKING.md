@@ -43,8 +43,9 @@ For an independently distributed fork that should coexist with upstream:
    for your fork without weakening permission/export checks.
 4. Update README links, the Obtainium source/configuration, repository branding,
    and any distribution metadata to identify your fork accurately.
-5. Use your own signing key and keep it for future updates. Follow
-   [Signing](SIGNING.md); never distribute a development-signed build as a release.
+5. Use your own signing keys and keep them for future updates. Configure the
+   [signing helper and certificate pins](SIGNING.md#manual-apk-signing) for your
+   application ID and release history. Never distribute a development-signed build.
 
 Changing the application ID creates a separate library. A different signing key
 cannot normally update an existing installation with the same ID. Do not tell

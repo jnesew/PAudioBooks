@@ -19,10 +19,37 @@ import io.github.jnesew.paudiobooks.R
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assume.assumeFalse
 import org.junit.Test
+import io.github.jnesew.paudiobooks.library.AudioAsset
+import io.github.jnesew.paudiobooks.library.Book
+import io.github.jnesew.paudiobooks.library.BookTrack
+import java.util.UUID
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ProgressTransferCancellationTest {
+    @Test fun unverifiedBookPreventsTheSavePickerFromOpening() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<AudiobookApplication>()
+        val book = UUID.randomUUID().toString()
+        val asset = UUID.randomUUID().toString()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val errors = CopyOnWriteArrayList<Int>()
+        try {
+            app.library.books().insert(Book(book, "Unverified synthetic book"))
+            app.library.library().insertAssets(listOf(AudioAsset(asset, "media/$asset", 1,
+                "0".repeat(64), 1000, identityVerified = false)))
+            app.library.library().insertTracks(listOf(BookTrack(UUID.randomUUID().toString(), book, asset, 0)))
+            val model = withContext(Dispatchers.Main) {
+                ProgressTransfer(app, scope) { errors.add(it) }.also { it.prepareExport(null, false) }
+            }
+            withTimeout(3_000) { while (model.transfer.value.busy) delay(10) }
+            assertFalse(model.transfer.value.chooseExportDestination)
+            assertEquals(listOf(R.string.transfer_needs_verification), errors.toList())
+        } finally {
+            scope.cancel()
+            app.importer.removeBook(book)
+        }
+    }
+
     @Test fun cancelRestoresUiAndLateProviderResultCannotRevivePreviewOrChangeLibrary() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<AudiobookApplication>()
         assumeFalse("Preserve a preexisting incomplete export", app.getSharedPreferences("transfer_journal", 0).getBoolean("export_in_progress", false))

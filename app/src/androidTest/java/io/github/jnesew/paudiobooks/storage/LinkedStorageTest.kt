@@ -142,7 +142,7 @@ class LinkedStorageTest {
             return selected
         }
         try { linker.reconnect(bookId,listOf(replacement("b-01"))); fail("Different full audio identity matched") }
-        catch (e:DocumentSourceException) { assertEquals(DocumentSourceException.Reason.CHANGED,e.reason) }
+        catch (_:io.github.jnesew.paudiobooks.importing.ReconnectAudioMismatchException) { }
         assertEquals(source,db.sources().source(track.assetId)); assertEquals(asset,db.library().asset(track.assetId))
         val equal=replacement("a-01")
         assertEquals(1,linker.reconnect(bookId,listOf(equal)))
@@ -268,6 +268,25 @@ class LinkedStorageTest {
         assertNotNull(db.books().get(id)!!.coverPath)
         assertEquals(listOf("First","Second","Third"),db.library().chapters(db.library().tracks(id).first().id).map { it.title })
         assertTrue(File(sandbox,"audiobooks/media").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun selectedReaderAndFileTitleSurviveLinkedCommit() = runBlocking<Unit> {
+        val bytes = File(context.filesDir, "metadata-fixtures/accessible.mp3").readBytes()
+        requireNotNull(resolver.call(Uri.parse("content://io.github.jnesew.paudiobooks.test.fixture"),
+            "metadata-seed", "metadata-seeded-credits", Bundle().apply { putByteArray("bytes", bytes) }))
+        val taggedId = "linked-test-tagged-${UUID.randomUUID()}-root"
+        requireNotNull(resolver.call(Uri.parse("content://io.github.jnesew.paudiobooks.test.fixture"), "linked-grant", taggedId, null))
+        val tree = DocumentsContract.buildTreeDocumentUri("io.github.jnesew.paudiobooks.test.batchdocuments", taggedId)
+        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, "metadata-seeded-credits")
+        val preview = linker.prepare(listOf(DocumentInventory(resolver).describe(uri)), listOf(tree), metadataForReview = true)
+        val reader = preview.tracks.albumArtistChoice()
+        assertEquals("Rae Reader", reader)
+        val id = linker.commit(preview, preview.tracks, "Shared Book", UUID.randomUUID().toString(), reader)
+        assertEquals(reader, db.books().get(id)!!.narratorOverride)
+        assertEquals("Ty Technician", db.books().get(id)!!.importedNarrator)
+        val chapter = LibraryRepository(db).playableBook(id)!!.tracks.single().chapters.single()
+        assertEquals("Opening", chapter.title)
+        assertEquals("file", chapter.origin)
     }
 
     @Test fun reviewMetadataMatchesPrivateM4bChaptersAcrossOffsetProviderRanges() = runBlocking<Unit> {
@@ -403,6 +422,41 @@ class LinkedStorageTest {
             val copied = importer.commit(copy,tracks,"Reviewed title",DuplicateAction.MAKE_COPY)
             val a = db.books().get(linked)!!; val b = db.books().get(copied)!!
             for (book in listOf(a,b)) {
+                assertEquals("Further Tales", book.catalog?.subtitle)
+                val previous = db.library().tracks(book.id)
+                val progress = ReadingState(book.id, previous.last().id, 300, 1.25f, false, 777)
+                val note = Bookmark(UUID.randomUUID().toString(), book.id, previous.last().id, 200, "Retain", 123)
+                db.library().saveProgress(progress)
+                db.library().insertBookmark(note)
+                // Simulate fully inspected pre-catalog rows. No source has a deferred flag.
+                db.books().updateMetadata(book.copy(catalog = null, titleOverride = "Edited", authorOverride = "My author"))
+                db.library().updateTrackMetadata(previous.map { it.copy(metadata = it.metadata?.copy(
+                    catalog = null, trackTotal = null, discTotal = null)) })
+                assertEquals(0, linker.readPendingMetadata(book.id).completedFiles)
+                assertNull(db.books().get(book.id)!!.catalog)
+                try {
+                    linker.readPendingMetadata(book.id, refreshAll = true) { done, _, _ ->
+                        if (done == 1) throw CancellationException("Synthetic refresh cancellation")
+                    }
+                    fail("Expected cancellation")
+                } catch (_: CancellationException) {}
+                assertNull(db.books().get(book.id)!!.catalog)
+                assertEquals(2, linker.readPendingMetadata(book.id, refreshAll = true).completedFiles)
+                val refreshed = db.books().get(book.id)!!
+                assertEquals(book.copy(titleOverride = "Edited", authorOverride = "My author"), refreshed)
+                assertEquals(previous, db.library().tracks(book.id))
+                // A partially committed refresh must resume only the outstanding file
+                // even if the coordinator has lost its in-memory cursor.
+                db.library().updateTrackMetadata(listOf(previous.last().copy(refreshPending = true, metadata = null)))
+                val restarted = LinkedImportCoordinator(db,store,importer,grants,access,
+                    MetadataInspector(context),DocumentInventory(resolver))
+                val resumed = restarted.readPendingMetadata(book.id, refreshAll = true)
+                assertEquals(1, resumed.completedFiles)
+                assertEquals(0, resumed.pendingFiles)
+                assertEquals(previous, db.library().tracks(book.id))
+                assertEquals(12, previous.last().metadata?.trackTotal)
+                assertEquals(progress, db.library().progress(book.id))
+                assertEquals(listOf(note), db.library().bookmarks(book.id))
                 assertEquals("Reviewed title",book.title); assertEquals("Shared Book",book.importedTitle)
                 assertEquals("Doe, Jane",book.importedAuthor); assertEquals("Reader One",book.importedNarrator)
                 assertEquals("Fiction",book.importedGenre); assertEquals("Synthetic Press",book.importedPublisher)

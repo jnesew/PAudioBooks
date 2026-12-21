@@ -1,0 +1,16 @@
+<resources>
+    <string name="audio_format_mp3">MP3</string>
+    <string name="audio_format_aac">AAC</string>
+    <string name="audio_format_mpeg4">MPEG-4 audio</string>
+    <string name="audio_format_flac">FLAC</string>
+    <string name="audio_format_vorbis">Vorbis</string>
+    <string name="audio_format_opus">Opus</string>
+    <string name="audio_format_ogg">Ogg</string>
+    <string name="audio_format_pcm">PCM audio</string>
+    <string name="audio_format_wav">WAV</string>
+    <string name="audio_format_mp2">MP2</string>
+    <string name="audio_format_amr">AMR</string>
+    <string name="audio_format_amr_wb">AMR-WB</string>
+    <string name="audio_format_alac">ALAC</string>
+    <string name="audio_format_unknown">Unknown audio format</string>
+</resources>

@@ -35,10 +35,12 @@ data class PlaybackSnapshot(
     val durationMs: Long? = null,
     val playing: Boolean = false,
     val ready: Boolean = false,
+    val playbackRequested: Boolean = false,
     val speed: Float = 1f,
     val failed: Boolean = false,
     val saveFailed: Boolean = false,
     val undoAvailable: Boolean = false,
+    val sleepDeadline: Long = 0L,
     val sleepActive: Boolean = false,
 )
 
@@ -51,7 +53,23 @@ fun rememberPlaybackConnection(): PlaybackConnection {
     val context = LocalContext.current
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var snapshot by remember { mutableStateOf(PlaybackSnapshot()) }
-    DisposableEffect(context) {
+    var attempt by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var disconnected by remember { mutableStateOf(false) }
+    LaunchedEffect(disconnected, attempt) {
+        if (disconnected) {
+            delay(1500L shl attempt.coerceAtMost(4))
+            disconnected = false
+            attempt++
+        }
+    }
+    DisposableEffect(context, attempt) {
+        var disposed = false
+        fun disconnect() {
+            if (disposed) return
+            controller = null
+            snapshot = PlaybackSnapshot(failed = true)
+            disconnected = true
+        }
         val executor = mainExecutor()
         fun update(player: MediaController) { snapshot = player.snapshot() }
         val listener = object : Player.Listener {
@@ -62,22 +80,22 @@ fun rememberPlaybackConnection(): PlaybackConnection {
         val future = MediaController.Builder(context,
             SessionToken(context, ComponentName(context, PlaybackService::class.java)))
             .setListener(object : MediaController.Listener {
-                override fun onExtrasChanged(controller: MediaController, extras: Bundle) { update(controller) }
+                override fun onExtrasChanged(controller: MediaController, extras: Bundle) { if (!disposed && controller.isConnected) update(controller) }
                 override fun onDisconnected(controller: MediaController) {
-                    snapshot = snapshot.copy(playing = false)
+                    disconnect()
                 }
             }).buildAsync()
-        var disposed = false
         future.addListener({
             try {
                 val connected = future.get()
-                if (!disposed) {
+                if (!disposed && connected.isConnected) {
+                    disconnected = false
                     controller = connected
                     connected.addListener(listener)
                     update(connected)
-                }
+                } else disconnect()
             } catch (_: Exception) {
-                if (!disposed) snapshot = snapshot.copy(failed = true)
+                disconnect()
             }
         }, executor)
         onDispose {
@@ -107,11 +125,15 @@ private fun MediaController.snapshot() = PlaybackSnapshot(
     positionMs = currentPosition.coerceAtLeast(0),
     durationMs = duration.takeIf { it != C.TIME_UNSET && it >= 0 },
     playing = isPlaying,
+    playbackRequested = io.github.jnesew.paudiobooks.playback.PlaybackPolicy.hasPlaybackIntent(
+        playWhenReady, playbackState == Player.STATE_IDLE, playbackState == Player.STATE_ENDED
+    ),
     ready = playbackState == Player.STATE_READY,
     speed = playbackParameters.speed,
     failed = playerError != null,
     saveFailed = sessionExtras.getBoolean(PlaybackService.SAVE_FAILED),
     undoAvailable = sessionExtras.getBoolean(PlaybackService.UNDO_AVAILABLE),
+    sleepDeadline = sessionExtras.getLong(PlaybackService.SLEEP_DEADLINE),
     sleepActive = sessionExtras.getBoolean(PlaybackService.SLEEP_ACTIVE),
 )
 
@@ -137,3 +159,14 @@ suspend fun MediaController.loadBook(bookId: String): Boolean = command(Playback
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 suspend fun MediaController.pauseAndSave(): Boolean = command(PlaybackService.PAUSE_AND_SAVE)
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal suspend fun MediaController.pauseAndSaveBook(bookId: String): Boolean =
+    command(PlaybackService.PAUSE_AND_SAVE, Bundle().apply { putString(PlaybackService.BOOK_ID, bookId) })
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal suspend fun MediaController.timedSkip(bookId: String?, forward: Boolean): Boolean =
+    bookId != null && command(PlaybackService.TIMED_SKIP, Bundle().apply {
+        putString(PlaybackService.BOOK_ID, bookId)
+        putBoolean(PlaybackService.SKIP_FORWARD, forward)
+    })

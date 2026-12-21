@@ -30,7 +30,8 @@ data class Book(@PrimaryKey val id: String, val title: String, val importedTitle
                 val importedGenre: String? = null, val importedPublisher: String? = null,
                 val importedDate: String? = null, val importedReleaseDate: String? = null,
                 val importedDescription: String? = null,
-                @ColumnInfo(defaultValue = "0") val metadataManaged: Boolean = false)
+                @ColumnInfo(defaultValue = "0") val metadataManaged: Boolean = false,
+                @Embedded(prefix = "catalog_") val catalog: io.github.jnesew.paudiobooks.metadata.Catalog? = null)
 
 @Entity(tableName = "assets", indices = [Index("sha256")])
 data class AudioAsset(@PrimaryKey val id: String, val relativePath: String, val sizeBytes: Long,
@@ -43,7 +44,8 @@ data class AudioAsset(@PrimaryKey val id: String, val relativePath: String, val 
 ], indices = [Index(value = ["bookId", "position"], unique = true), Index("assetId")])
 data class BookTrack(@PrimaryKey val id: String, val bookId: String, val assetId: String,
                      val position: Int, val importedTitle: String? = null,
-                     @Embedded(prefix = "metadata_") val metadata: BookMetadata? = null)
+                     @Embedded(prefix = "metadata_") val metadata: BookMetadata? = null,
+                     @ColumnInfo(defaultValue = "0") val refreshPending: Boolean = false)
 
 @Entity(tableName = "chapters", foreignKeys = [ForeignKey(entity = BookTrack::class,
     parentColumns = ["id"], childColumns = ["trackId"], onDelete = ForeignKey.CASCADE)],
@@ -132,6 +134,16 @@ interface BookDao {
 }
 @Dao
 interface LibraryDao {
+    @Query("SELECT * FROM tracks WHERE bookId = :id ORDER BY position")
+    fun observeTracks(id: String): Flow<List<BookTrack>>
+    @Query("SELECT * FROM assets WHERE id IN (SELECT assetId FROM tracks WHERE bookId = :id)")
+    fun observeBookAssets(id: String): Flow<List<AudioAsset>>
+    @Query("SELECT * FROM document_sources WHERE assetId IN (SELECT assetId FROM tracks WHERE bookId = :id)")
+    fun observeBookSources(id: String): Flow<List<DocumentSource>>
+    @Query("SELECT count(*) FROM bookmarks WHERE bookId = :id")
+    suspend fun countBookmarksForPreview(id: String): Int
+    @Query("SELECT * FROM reading_state WHERE bookId = :id")
+    fun observeProgress(id: String): Flow<ReadingState?>
     @Query("SELECT * FROM tracks ORDER BY bookId, position") fun observeAllTracks(): Flow<List<BookTrack>>
     @Query("SELECT * FROM assets") fun observeAssets(): Flow<List<AudioAsset>>
     @Query("SELECT * FROM reading_state") fun observeAllProgress(): Flow<List<ReadingState>>
@@ -174,8 +186,8 @@ interface LibraryDao {
     @Query("DELETE FROM import_jobs WHERE id = :id") suspend fun deleteJob(id: String)
 }
 @Database(entities = [Book::class, AudioAsset::class, BookTrack::class, Chapter::class, ReadingState::class,
-    Bookmark::class, ImportJob::class, ImportFile::class, SourceGrant::class, JobGrant::class, DocumentSource::class, LinkedBookRoot::class], version = 6, exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)])
+    Bookmark::class, ImportJob::class, ImportFile::class, SourceGrant::class, JobGrant::class, DocumentSource::class, LinkedBookRoot::class], version = 7, exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7)])
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun books(): BookDao
     abstract fun library(): LibraryDao

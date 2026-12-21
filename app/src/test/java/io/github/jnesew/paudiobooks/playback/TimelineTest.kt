@@ -11,6 +11,18 @@ class TimelineTest {
         assertEquals(4000L, Timeline.toBook(spans, TrackPosition(1, 0)))
         assertNull(Timeline.fromBook(spans, 12001))
     }
+    @Test fun timedSkipCrossesFilesAndClampsAtBookEnds() {
+        val spans = listOf(TrackSpan("a", 75_000), TrackSpan("b", 75_000))
+        assertEquals(TrackPosition(0, 65_000), Timeline.skip(spans, TrackPosition(1, 0), -10_000))
+        assertEquals(TrackPosition(1, 25_000), Timeline.skip(spans, TrackPosition(0, 70_000), 30_000))
+        assertEquals(TrackPosition(0, 0), Timeline.skip(spans, TrackPosition(0, 1_000), -10_000))
+        assertEquals(TrackPosition(1, 75_000), Timeline.skip(spans, TrackPosition(1, 70_000), 30_000))
+    }
+    @Test fun timedSkipOnlyRequiresDurationsOfTraversedBoundaries() {
+        val spans = listOf(TrackSpan("unknown", null), TrackSpan("b", 75_000), TrackSpan("c", 75_000))
+        assertEquals(TrackPosition(2, 20_000), Timeline.skip(spans, TrackPosition(1, 65_000), 30_000))
+        assertEquals(TrackPosition(1, 0), Timeline.skip(spans, TrackPosition(1, 1_000), -10_000))
+    }
     @Test fun unknownAndOverflowHaveNoBookTimeline() {
         assertNull(Timeline.total(listOf(TrackSpan("a", null))))
         assertNull(Timeline.total(listOf(TrackSpan("a", Long.MAX_VALUE), TrackSpan("b", 1))))

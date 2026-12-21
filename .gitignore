@@ -31,3 +31,7 @@ Thumbs.db
 
 # Local checkpoints, acceptance evidence, notes and design iterations
 /docs/local/
+*.p12
+*.pfx
+*.lineage
+*.idsig

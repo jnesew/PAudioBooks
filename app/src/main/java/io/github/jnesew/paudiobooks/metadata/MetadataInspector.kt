@@ -146,12 +146,15 @@ private fun decode(bundle: android.os.Bundle): InspectedAudio {
     val chapters = normalizeChapters(starts.indices.map { RawChapter(starts[it], ends[it].takeIf { n -> n >= 0 }, titles[it], false) }, duration)
     val art = bundle.getByteArray(ART)?.takeIf { it.size <= InspectionLimits.THUMB_BYTES }
     val fields = requireNotNull(bundle.getStringArrayList(BOOK_FIELDS))
-    require(fields.size == 15 && fields.all { it.length <= InspectionLimits.FIELD_CHARS })
+    require(fields.size == 28 && fields.all { it.length <= InspectionLimits.FIELD_CHARS })
     fun field(i: Int) = normalizeField(fields[i])
     val book = BookMetadata(field(0), field(1), field(2), field(3), field(4), field(5), field(6),
-        field(7), field(8), field(9), field(10), field(11), field(12), field(13), field(14))
+        field(7), field(8), field(9), field(10), field(11), field(12), field(13), field(14),
+        Catalog(field(15), field(16), field(17), field(18), field(19), field(20), field(21), field(22),
+            field(23), field(24)).populated(), validCount(field(25)), validCount(field(26)), validCount(field(27)))
     return InspectedAudio(normalizeField(bundle.getString(TITLE)), book, duration, chapters, art,
         discNumber = bundle.getInt(DISC).takeIf { it in 1..100_000 },
         trackNumber = bundle.getInt(TRACK).takeIf { it in 1..100_000 },
+        alternativeNarrator = normalizeField(bundle.getString(ALTERNATIVE_NARRATOR))?.takeIf { it.length <= 512 },
         mimeType = normalizeField(bundle.getString(AUDIO_MIME)))
 }

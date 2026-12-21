@@ -6,8 +6,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryFacetsTest {
+    private fun filterBookFacets(books: List<BookSummary>, genres: Set<String>, authors: Set<String>) =
+        filterBookFacets(books, FacetSelection(genres, authors))
+    private fun libraryFacetOptions(books: List<BookSummary>, base: List<BookSummary>, field: LibraryFacet,
+        genres: Set<String>, authors: Set<String>) = libraryFacetOptions(books, base, field, FacetSelection(genres, authors))
+
     private fun book(id: String, genre: String?, author: String? = "Ada") =
         BookSummary(Book(id, id, importedGenre = genre, importedAuthor = author), null, null, 1, null)
+    @Test fun catalogFiltersAndSortKeysRespectEditsAndUnknowns() {
+        val one = book("Zed", "Fantasy", "Zoe Writer")
+        val two = book("Ben", "Drama", "Ben")
+        val catalog = io.github.jnesew.paudiobooks.metadata.Catalog(language="en", abridgement="abridged",
+            sortTitle="Alpha", sortAuthor="Able")
+        val tagged = one.copy(book = one.book.copy(catalog = catalog))
+        val books = listOf(two, tagged)
+        val filters = FacetSelection(emptySet(), emptySet(), setOf(facetKey("en")), setOf(facetKey("abridged")))
+        assertEquals(listOf(tagged), filterBookFacets(books, filters))
+        assertEquals(emptyList<BookSummary>(), filterBookFacets(books, filters.copy(genres = setOf(facetKey("Drama")))))
+        assertEquals(listOf(two), filterBookFacets(books, filters.copy(languages=setOf(MISSING_FACET), abridgements=emptySet())))
+        val edited = tagged.copy(book = tagged.book.copy(authorOverride = "Zulu", titleOverride = "Zulu"))
+        for (sort in listOf(BookSort.TITLE, BookSort.AUTHOR)) {
+            assertEquals(tagged, filterBooks(books, "", BookFilter.ALL, sort).first())
+            assertEquals(two, filterBooks(listOf(edited, two), "", BookFilter.ALL, sort).first())
+        }
+    }
+
+    @Test fun mixedDelimitersRetainCompoundChoicesAndRawGenre() {
+        val tags = "Drama;Fantasy//Epic / Mystery;Sci-Fi/Fantasy;drama"
+        val item = book("a", tags)
+        assertEquals(listOf("Drama", "Fantasy", "Epic", "Mystery", "Sci-Fi/Fantasy", "Sci-Fi"),
+            item.facetValues(LibraryFacet.GENRE))
+        assertEquals(tags, item.book.importedGenre)
+    }
+
     @Test fun genreUnionAndAuthorIntersectionPreserveOrder() {
         val books = listOf(book("b", "Fantasy"), book("c", "Mystery", "Bea"), book("a", "Mystery"), book("d", "History"))
         val genres = setOf(facetKey("Fantasy"), facetKey("Mystery"))

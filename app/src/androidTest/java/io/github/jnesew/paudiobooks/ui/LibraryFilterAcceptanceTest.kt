@@ -133,13 +133,22 @@ class LibraryFilterAcceptanceTest {
     }
     private fun tab(label: String) {
         instrumentation.waitForIdleSync()
-        var found: AccessibilityNodeInfo?=null
-        await("Visible native tab: $label") {
-            found=find { it.className?.toString()=="android.widget.TextView" && it.text?.toString()==label }
-            found!=null
+        // The modal animates after its nodes first appear. A stale coordinate
+        // can hit the search field instead, opening the keyboard before Back.
+        val bounds = Rect()
+        var stableSince = 0L
+        await("Stable native tab: $label") {
+            val node = find { it.className?.toString() == "android.widget.TextView" && it.text?.toString() == label }
+                ?: return@await false
+            val current = Rect()
+            try { node.getBoundsInScreen(current) } finally { node.recycleIfPooled() }
+            val now = SystemClock.elapsedRealtime()
+            if (bounds != current) {
+                bounds.set(current)
+                stableSince = now
+            }
+            !bounds.isEmpty && now - stableSince >= 250
         }
-        val bounds=Rect()
-        try { requireNotNull(found).getBoundsInScreen(bounds) } finally { found?.recycleIfPooled() }
         // Exercise the same touch target for active and inactive tabs. Android omits
         // ACTION_CLICK for the selected tab; coordinates come from its native tree.
         val now=SystemClock.uptimeMillis()
@@ -174,7 +183,7 @@ class LibraryFilterAcceptanceTest {
         }
         instrumentation.waitForIdleSync()
     }
-    private fun fixture(extra: Int = 0, trial: (ActivityScenario<MainActivity>, List<String>, String) -> Unit) = runBlocking {
+    private fun fixture(extra: Int = 0, catalog: Boolean = false, trial: (ActivityScenario<MainActivity>, List<String>, String) -> Unit) = runBlocking {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("hostDriven")=="true")
         automation; instrumentation.waitForIdleSync()
         val settings=app.settings.library.first(); val theme=app.settings.theme.first()
@@ -190,7 +199,10 @@ class LibraryFilterAcceptanceTest {
             app.library.library().insertAssets(listOf(AudioAsset(asset,"media/$asset",media.length(),"synthetic-facets",120000,"audio/wav")))
             suspend fun add(index: Int, genre: String?, author: String) {
                 val id=UUID.randomUUID().toString(); owned+=id
-                app.library.books().insert(Book(id,"000 $prefix $index",importedGenre=genre,importedAuthor=author))
+                app.library.books().insert(Book(id,"000 $prefix $index",importedGenre=genre,importedAuthor=author,
+                    catalog = if (catalog) io.github.jnesew.paudiobooks.metadata.Catalog(
+                        language = if (index < 2) "fi" else "sv",
+                        abridgement = if (index % 2 == 0) "abridged" else "unabridged") else null))
                 app.library.library().insertTracks(listOf(BookTrack(UUID.randomUUID().toString(),id,asset,0)))
             }
             add(0,"$prefix Fantasy","$prefix Ada"); add(1,"$prefix Mystery","$prefix Ada")
@@ -216,9 +228,28 @@ class LibraryFilterAcceptanceTest {
         } finally {
             for (id in owned) if (app.repository.bookExists(id)) app.importer.removeBook(id)
             media.delete()
-            app.settings.setLibraryFacets(settings.genres,settings.authors)
+            app.settings.setLibraryFacets(settings.genres,settings.authors,settings.languages,settings.abridgements)
             app.settings.setLibrarySort(settings.sort); app.settings.setLibraryFilter(settings.filter); app.settings.setLibraryGrid(settings.grid)
             app.settings.setTheme(theme)
+        }
+    }
+
+    @Test fun catalogChoicesPersistAndIntersect() = fixture(catalog = true) { scenario, _, _ ->
+        click("Language")
+        choice("Finnish")
+        await("Language persisted") { runBlocking { app.settings.library.first().languages == setOf(facetKey("fi")) } }
+        click("Abridgement")
+        choice("Unabridged")
+        await("Combined catalog count") { has("1 book") }
+        scenario.recreate()
+        await("Recreated catalog selections") {
+            val state = runBlocking { app.settings.library.first() }
+            state.languages == setOf(facetKey("fi")) && state.abridgements == setOf(facetKey("unabridged"))
+        }
+        click(app.getString(R.string.clear_library_filters))
+        await("Clear resets all groups") {
+            val state = runBlocking { app.settings.library.first() }
+            state.languages.isEmpty() && state.abridgements.isEmpty()
         }
     }
 

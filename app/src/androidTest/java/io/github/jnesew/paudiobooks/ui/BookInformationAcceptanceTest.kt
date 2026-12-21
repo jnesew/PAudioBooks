@@ -132,13 +132,17 @@ class BookInformationAcceptanceTest {
         }
         val description="A traveller returns to a coastal village and finds a lantern burning in an empty house.\n\nAs the winter closes in, old friendships and a forgotten promise lead her to the person who kept it alight."
         val row=Book(book,title,importedGenre=if (populated) "Fiction" else " ",importedPublisher=if (populated) "Harbour Press" else null,
+            catalog = if (populated) io.github.jnesew.paudiobooks.metadata.Catalog(
+                subtitle = "Collected tales", language = "en", abridgement = "unabridged",
+                originalPublicationDate = "1986", isbn13 = "9780306406157", asin = "B000TEST01") else null,
             importedDate="1999",importedReleaseDate=if (populated) "2021" else "2021-02-29",importedDescription=if (populated) description else null)
         val progress=ReadingState(book,track,13000,1.25f,false,123)
         val note=Bookmark(id(),book,track,9000,"Retain information note",456)
         try {
             app.library.books().insert(row)
             app.library.library().insertAssets(listOf(AudioAsset(asset,"media/$asset",media.length(),"synthetic-information",if (populated) 120000 else null,"audio/raw")))
-            app.library.library().insertTracks(listOf(BookTrack(track,book,asset,0)))
+            app.library.library().insertTracks(listOf(BookTrack(track,book,asset,0,
+                metadata = if (populated) io.github.jnesew.paudiobooks.metadata.BookMetadata(trackTotal=12, discTotal=3) else null)))
             app.library.library().saveProgress(progress); app.library.library().insertBookmark(note)
             app.settings.setLibrarySort("TITLE"); app.settings.setLibraryFilter("ALL"); app.settings.setLibraryGrid(false)
             ActivityScenario.launch<MainActivity>(Intent(app,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use { scenario ->
@@ -173,10 +177,11 @@ class BookInformationAcceptanceTest {
             runBlocking { app.settings.setTheme(theme) }
             click("Book information"); await("Book information pane") { pane("Book information") }
             await("Description rendered in Book information") { has(description.substringBefore("\n")) }; assertFalse(has("Private copy")); assertFalse(has("Verify audio")); assertFalse(has("audio/raw")); assertFalse(has("1999"))
-            reveal("Genre"); assertTrue(has("Genre")); reveal("Harbour Press"); assertTrue(has("Publisher")); reveal("2021")
+            reveal("Unabridged"); reveal("Genre"); assertTrue(has("Genre")); reveal("Harbour Press"); assertTrue(has("Publisher")); reveal("1986"); reveal("2021"); reveal("9780306406157"); reveal("B000TEST01")
             scroll(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD); capture(theme.name.lowercase())
             click("Audio files"); await("Audio files pane") { pane("Audio files") }
-            reveal("Private copy"); reveal("audio/raw"); assertTrue(has("audio/raw")); assertFalse(has("Publisher"))
+            reveal("Private copy"); reveal("PCM audio"); assertFalse(has("audio/raw")); assertFalse(has("Publisher"))
+            reveal("Tagged disc count"); reveal("Tagged track count"); reveal("Refresh book details")
             capture("audio-${theme.name.lowercase()}")
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); await("Back returns to book information") { pane("Book information") }
             click("Audio files"); await("Audio files before outside tap") { pane("Audio files") }; outside("Audio files"); await("Outside returns to book information") { pane("Book information") }

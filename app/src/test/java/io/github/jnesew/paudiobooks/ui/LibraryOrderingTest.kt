@@ -7,6 +7,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LibraryOrderingTest {
+    @Test fun continueIgnoresResetButKeepsLaterTrackWithUnknownPrecedingDuration() {
+        val later = BookSummary(Book("a", "A"), null, ReadingState("a", "second", 0, 1f, false, 1), 2, null, 1)
+        val reset = BookSummary(Book("b", "B"), null, ReadingState("b", "first", 0, 1f, false, 2), 2, 0)
+        val books = listOf(reset, later)
+        assertEquals(later, continueBook(books))
+        assertEquals(listOf(reset), filterBooks(books, "", BookFilter.UNPLAYED, BookSort.RECENT))
+        assertEquals(listOf(later), filterBooks(books, "", BookFilter.IN_PROGRESS, BookSort.RECENT))
+    }
+
     @Test fun recentSortHandlesPlayedAndUnplayedBooksWithStableTies() {
         fun book(id: String, title: String, updated: Long?) = BookSummary(
             Book(id, title), null,

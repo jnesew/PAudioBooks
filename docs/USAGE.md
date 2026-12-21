@@ -17,7 +17,7 @@ from PAudioBooks' access to your audio. Development builds are for testing;
 ## Add books
 
 1. Tap **Add books** or the **+** button in Library.
-2. Choose **Choose files**, **Choose a folder**, or **Show other files** when the
+2. Choose **Choose files**, **Choose a folder**, or **Show all file types** when the
    system picker hides a supported file because of its label/type.
 3. Select local audio in Android's picker. For a folder, grant access to the chosen
    location. If Android blocks a storage root or Downloads itself, select a book
@@ -26,7 +26,9 @@ from PAudioBooks' access to your audio. Development builds are for testing;
    books per folder, or deliberately combine a selection. Check disc/file order.
 5. Wait for book details to be read. In **Review selection**, check the titles,
    covers, file counts, and sizes. **Edit** changes a book's title and file order
-   before adding it. Uncheck books you do not want.
+   before adding it. If the tags disagree about who read the book, select
+   **Use album artist** when that name is the narrator. You can also edit
+   credits later. Uncheck books you do not want.
 6. Tap **Add N books** once. Results distinguish added, skipped, failed, and not
    added entries. You can retry unfinished entries without re-adding successes.
 
@@ -53,10 +55,15 @@ An unstarted book shows its duration, an active book its estimated listening tim
 left, and a completed book **Finished**. Time left accounts for playback speed.
 
 Open **Filters** to select genres and authors derived from your books' metadata.
-You can select several choices. A book can match any selected genre and any
-selected author; those groups combine with search and listening state. The count
-updates immediately. Switch between **Genres** and **Authors**, or search options
-inside the sheet. Closing keeps your selections; **Clear all** resets both groups.
+Commas, semicolons and slashes separate genres. A tag like Sci-Fi/Fantasy
+also remains available as one choice.
+**Language** and **Abridgement** appear when books have those tags or a
+selection is still active. Swipe across the tabs to see more groups. Choose
+**Unknown** to find missing values. A book must match at least one choice in
+each selected group, along with your search and listening state. Counts update
+immediately. Closing keeps your selections. **Clear all** resets every group.
+Title and author sorting use tagged sort names when available. Your edits
+take precedence.
 
 <p>
   <img src="screenshots/library-light.png" width="270" alt="List library with search, sorting, status filters, and current book">
@@ -82,7 +89,9 @@ estimate also accounts for speed.
 **Chapters** opens navigation with the current chapter highlighted. Tap a row to
 jump to its beginning, including restarting the current chapter. A loaded book
 keeps its play/pause state. Browsing or closing the sheet does not seek. For files
-without embedded chapters, file boundaries provide navigation.
+without embedded chapters, file boundaries provide navigation. Unique track
+titles label these chapters. FLAC and Ogg files can also supply timed chapters
+through numbered chapter tags.
 
 <p>
   <img src="screenshots/player-dark.png" width="270" alt="Dark player paused in The Crossing at 1.25 times speed">
@@ -90,7 +99,8 @@ without embedded chapters, file boundaries provide navigation.
 </p>
 
 Playback can continue with the screen off or while using another app. Android's
-media notification and lock-screen controls operate the same session. Reopening
+media notification and lock-screen controls operate the same session. Swiping the
+app away in Recents saves your place and stops playback. Reopening
 after the process stops restores the saved position paused; press Play to continue.
 
 ## Speed and sleep timer
@@ -127,9 +137,10 @@ drafts after the app process ends.
 ## Book details and corrections
 
 The book overview keeps cover, credits, listening state, chapters, and bookmarks
-together. **Book information** shows available description, genre, publisher,
-explicit release date, and full duration. Missing or ambiguous catalog values
-are omitted.
+together. **Book information** shows available subtitle, description, language,
+abridgement, genre, publisher, ISBN, ASIN, copyright and full duration. Original
+publication and audiobook release dates have separate labels. Missing or
+conflicting values are omitted.
 
 The book's three-dot menu contains **Edit book**, **Choose cover**, **Mark
 finished**, **Reset progress**, and **Remove book**, plus relevant recovery
@@ -147,11 +158,18 @@ read the dialog before committing.
 ## Audio files and recovery
 
 Open **Book information → Audio files** for source availability, formats, counts,
-sizes, and maintenance. **Verify audio identity** explicitly reads source bytes
+sizes, verification status, and maintenance. **Verify audio** explicitly reads source bytes
 for fingerprint matching. **Rescan folder** reviews new files under that book's
 folder; it does not silently remove missing tracks or reorder retained files.
-**Read metadata** appears when details remain pending. These operations can pause
-the affected loaded book and show their own confirmation/progress.
+Tagged track and disc counts describe the source edition. They can differ
+from the number of files you added.
+
+After an update, choose **Refresh book details** here to read tags for an
+existing book without importing it again. The app does this only on request.
+If a pass leaves files pending, choose **Read book details** to continue.
+The book pauses if loaded. Your edits, bookmarks and progress are kept.
+Refresh can fill missing covers and chapters. It cannot recover tags the
+file lacks or the reader cannot extract.
 
 If audio becomes unavailable, keep the library entry and use its recovery action.
 Restore access to the original location or use **Reconnect audio** when offered.
@@ -175,11 +193,13 @@ keeping transport controls.
 **Export progress** saves a file you choose containing book titles, audio
 fingerprints, progress, bookmarks/notes, and edited details. Audio and document
 permissions are excluded. Export pauses playback to save current progress. The
-file is unencrypted; store it privately.
+file is unencrypted; store it privately. Books must be verified before Android
+opens the save picker. If the app lists unverified books, choose **Verify audio**
+to check them together. Choose **Export progress** again when verification finishes.
 
 On another installation, first add the corresponding audio, then choose **Import
-progress**. Preview matching books and conflicts, select what to replace, and
-confirm explicitly. Matching uses verified audio fingerprints rather than title
+progress**. Compare file positions, bookmark counts, and edited field counts for each match.
+Select what to replace and confirm explicitly. Matching uses verified audio fingerprints rather than title
 alone; source permissions must be granted separately. This is manual transfer,
 not automatic backup or sync. Export before uninstalling or clearing app data.
 
@@ -189,10 +209,10 @@ not automatic backup or sync. Export before uninstalling or clearing app data.
 
 | Symptom | What to try |
 | --- | --- |
-| File not shown in picker | Use Show other files, then select local audio; support depends on its actual encoding. |
-| Cover, duration, or chapters missing | Open Audio files and use Read metadata if offered. Missing tags are not necessarily a playback failure. |
+| File not shown in picker | Use Show all file types, then select local audio; support depends on its actual encoding. |
+| Cover, duration, or chapters missing | Open Audio files and refresh book details. Missing tags are not necessarily a playback failure. |
 | Book unavailable | Reconnect the card/location, restore the original files, or use the offered access-recovery action. Keep the library entry and progress. |
-| Book seems missing from Library | Check search, status, and genre/author filters; clear active filters. |
+| Book seems missing from Library | Check search and listening status, then clear active filters. |
 | Progress cannot be saved | Free device space and retry. The app pauses rather than claiming unsaved progress is durable. |
 | Unsupported or corrupt audio | Try a supported local encoding or an intact original. The app does not download codecs or convert files. |
 

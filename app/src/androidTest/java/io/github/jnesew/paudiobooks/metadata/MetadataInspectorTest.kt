@@ -23,12 +23,47 @@ class MetadataInspectorTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private fun fixture(name: String) = File(context.filesDir, "metadata-fixtures/$name").also { assertTrue("Missing fixture: $name", it.isFile) }
 
+    @Test fun encodedAudiobookConventions() = runBlocking<Unit> {
+        val inspector = MetadataInspector(context)
+        for (name in listOf("accessible.mp3", "musicbrainz.mp3", "shelf.mp3")) {
+            val result = inspector.inspect(fixture(name))
+            assertEquals(name, "Opening", result.title)
+            assertEquals(name, "Shared Book", result.bookMetadata.title)
+            assertEquals(name, "Drama;Fantasy//Epic / Mystery", result.bookMetadata.genre)
+            assertEquals(name, "Zoe Writer", result.author)
+            assertEquals(name, if (name == "accessible.mp3") "Rae Reader" else null, result.alternativeNarrator)
+            assertEquals(name, if (name == "accessible.mp3") "Ty Technician" else "Rae Reader", result.narrator)
+        }
+    }
+
+    @Test fun encodedChapterComments() = runBlocking<Unit> {
+        for (name in listOf("xiph.flac", "xiph.ogg", "xiph-opus.ogg")) {
+            val result = MetadataInspector(context).inspect(fixture(name))
+            assertEquals(name, "Rae Reader", result.narrator)
+            assertEquals(name, listOf(InspectedChapter(0, 4125, "First"),
+                InspectedChapter(4125, result.durationMs, "Second")), result.chapters)
+        }
+    }
+
+    @Test fun ordinaryAtomsAreNotExposedByPinnedExtractor() = runBlocking<Unit> {
+        val fields = MetadataInspector(context).inspect(fixture("ordinary.m4b")).bookMetadata
+        assertEquals("Shared Book", fields.title)
+        assertNull(fields.description)
+        assertNull(fields.publisher)
+    }
+
     @Test fun encodedBookFieldsRolesAndContributorsSurviveIsolation() = runBlocking {
         val inspector = MetadataInspector(context)
         for (name in listOf("metadata-html.mp3", "metadata-mdta-moov.m4b", "metadata-v23.mp3", "metadata-v24.mp3", "metadata.flac", "metadata.m4b", "metadata-vorbis.ogg", "metadata-opus.ogg")) {
             val result = inspector.inspect(fixture(name))
             val b = result.bookMetadata
             assertEquals(name, "Shared Book", b.title)
+            assertEquals(name, Catalog("Further Tales", "en", "unabridged", "0306406152",
+                "9780306406157", "B000TEST01", "1986-03", "Synthetic rights",
+                "Book, Shared", "Writer, Zoe"), b.catalog)
+            assertEquals(name, 12, b.trackTotal)
+            assertEquals(name, 3, b.discTotal)
+            if (name.endsWith(".mp3")) assertEquals(name, 2, b.discNumber)
             if (name in listOf("metadata-html.mp3", "metadata-v23.mp3", "metadata-v24.mp3", "metadata.m4b"))
                 assertEquals(name, "Chapter One", result.title)
             assertEquals(name, if (name in listOf("metadata-v24.mp3", "metadata-html.mp3", "metadata.flac")) "Doe, Jane, Ánne" else "Doe, Jane", b.author)

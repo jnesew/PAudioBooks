@@ -95,6 +95,24 @@ No personal audio is required or uploaded. Fixture generation and provenance are
 in [the generator](../tools/fixtures/generate.py) and
 [checker](../tools/fixtures/check.py).
 
+Provision those fixtures before running linked storage and bulk import tests.
+The accessible-publishing sample deliberately puts a technician in COMPOSER.
+Verify the album artist choice survives recreation and approval. The other
+samples cover combined MusicBrainz credits, composer fallback, Xiph chapter
+timings and ordinary M4B fields that the pinned extractor omits.
+Regenerate the samples after changing catalog mappings. Compare ID3v2.3/v2.4,
+FLAC, Vorbis, Opus, Apple freeform and direct mdta. Seed the exported version 5
+and 6 schemas before opening with Room. Check refresh on already inspected
+linked and copied books, including cancellation, continuation, original track
+IDs, edits, bookmarks and progress. Run the native checks on a dedicated
+English-language image with the debug package and synthetic media.
+
+```sh
+adb -s DEVICE_SERIAL shell am instrument -w -e class io.github.jnesew.paudiobooks.metadata.MetadataPersistenceTest,io.github.jnesew.paudiobooks.metadata.MetadataInspectorTest,io.github.jnesew.paudiobooks.storage.LinkedStorageTest io.github.jnesew.paudiobooks.test/androidx.test.runner.AndroidJUnitRunner
+adb -s DEVICE_SERIAL shell am instrument -w -e hostDriven true -e class io.github.jnesew.paudiobooks.ui.LibraryFilterAcceptanceTest,io.github.jnesew.paudiobooks.ui.BookInformationAcceptanceTest,io.github.jnesew.paudiobooks.ui.BatchImportAcceptanceTest#nativePendingMetadataConfirmationSurvivesRecreationAndReloadsOnlyItsBookPaused io.github.jnesew.paudiobooks.test/androidx.test.runner.AndroidJUnitRunner
+adb -s DEVICE_SERIAL shell am instrument -w -e hostDriven true -e class io.github.jnesew.paudiobooks.ui.BatchImportAcceptanceTest#albumArtistChoiceSurvivesRecreationAndBulkApproval io.github.jnesew.paudiobooks.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 Run explicit suites and inspect the runner's `OK` summary and failures, not just
 the shell exit code. Examples using classes in the current test tree:
 
@@ -110,6 +128,21 @@ restore the device's exact locale, font, rotation, and theme values, and assert
 the Activity actually entered the intended configuration. Test both themes,
 200% text, RTL, keyboard/IME, TalkBack, and switch access. Native UI assertions
 do not substitute for a listener's assistive-technology journey.
+
+### Full player layout
+
+Run the player with synthetic metadata on the installed debug and test pair.
+This checks visible transport bounds and stability as long text and Undo appear.
+Use `checkTimes` for layouts expected to fit both time values without scrolling.
+For a dark player add `-e dark true`. Optional `expectedWidth` (dp) and
+`expectedFont` (scale) arguments verify the Activity configuration.
+
+```sh
+adb -s DEVICE_SERIAL shell am instrument -w -r -e checkTimes true -e class io.github.jnesew.paudiobooks.ui.PlayerLayoutTest io.github.jnesew.paudiobooks.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Also exercise enabled playback controls with a loaded book. The synthetic layout
+test uses a disconnected controller and does not dispatch media commands.
 
 ## Transfer security regression suites
 
@@ -156,3 +189,18 @@ signing is authorized. See [Signing](SIGNING.md).
 Check relative links and anchors, `git diff --check`, and consistency with source
 configuration. No app build or emulator run is needed when only prose/reference
 files change. Keep local-only evidence out of tracked links and build inputs.
+
+## Hybrid signing
+
+With the [signing prerequisites](SIGNING.md#provision-once), run from the root
+
+```sh
+python3 tools/signing/test_hybrid.py -v
+```
+
+The test creates a code-free fixture and disposable keys in temporary storage.
+It exercises both rollback settings and API 26, 28, 36 and 37 verification
+with the SDK verifier. It checks rejection of legacy-only signing, incorrect
+pins, an unexpected rollback policy and the wrong package. No production
+credentials or devices are used. Host verification leaves the
+[device update checks](SIGNING.md#sign-and-verify) open.

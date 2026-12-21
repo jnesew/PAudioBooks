@@ -16,11 +16,14 @@ import org.junit.Test
 class MetadataPersistenceTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
-    @Test fun schemaFiveUpgradePreservesInstalledLibraryAndInitializesNullableFields() = runBlocking {
+    @Test fun schemaFiveUpgradePreservesInstalledLibrary() = upgrade(5)
+    @Test fun schemaSixUpgradePreservesManagedMetadataAndListeningState() = upgrade(6)
+
+    private fun upgrade(version: Int) = runBlocking<Unit> {
         val name = "metadata-migration-${UUID.randomUUID()}"
         val path = context.getDatabasePath(name).also { it.parentFile!!.mkdirs() }
         val schema = InstrumentationRegistry.getInstrumentation().context.assets
-            .open("io.github.jnesew.paudiobooks.library.LibraryDatabase/5.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+            .open("io.github.jnesew.paudiobooks.library.LibraryDatabase/$version.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
         SQLiteDatabase.openOrCreateDatabase(path, null).use { old ->
             val entities = schema.getJSONArray("entities")
             for (i in 0 until entities.length()) {
@@ -36,18 +39,29 @@ class MetadataPersistenceTest {
             old.execSQL("INSERT INTO tracks (id,bookId,assetId,position,importedTitle) VALUES ('track','book','asset',0,'Chapter')")
             old.execSQL("INSERT INTO reading_state VALUES ('book','track',750,1.25,0,456)")
             old.execSQL("INSERT INTO bookmarks VALUES ('note','book','track',500,'Keep note',789)")
-            old.version = 5
+            if (version == 6) {
+                old.execSQL("UPDATE books SET metadataManaged=1, importedGenre='Drama', narratorOverride='Edited'")
+                old.execSQL("UPDATE tracks SET metadata_genre='Drama', metadata_authorSource='artist'")
+            }
+            old.version = version
         }
         val db = Room.databaseBuilder(context, LibraryDatabase::class.java, name).build()
         try {
             val book = db.books().get("book")!!
             assertEquals("Keep author",book.importedAuthor); assertEquals("Keep override",book.titleOverride)
-            assertNull(book.importedGenre); assertNull(book.importedPublisher); assertNull(book.importedDate)
-            assertNull(book.importedReleaseDate); assertNull(book.importedDescription); assertFalse(book.metadataManaged)
-            assertNull(db.library().tracks("book").single().metadata)
+            assertNull(book.catalog)
+            val track = db.library().tracks("book").single()
+            assertFalse(track.refreshPending)
+            assertNull(track.metadata?.catalog)
+            assertNull(track.metadata?.trackTotal)
+            assertEquals(if (version == 6) "Drama" else null, book.importedGenre)
+            assertEquals(if (version == 6) "Edited" else null, book.narratorOverride)
+            assertNull(book.importedPublisher); assertNull(book.importedDate)
+            assertNull(book.importedReleaseDate); assertNull(book.importedDescription); assertEquals(version == 6, book.metadataManaged)
+            assertEquals(if (version == 6) BookMetadata(genre="Drama", authorSource="artist") else null, track.metadata)
             assertEquals(750L, db.library().progress("book")!!.offsetMs)
             assertEquals("Keep note",db.library().bookmarks("book").single().note)
-            assertEquals(6, db.openHelper.readableDatabase.version)
+            assertEquals(7, db.openHelper.readableDatabase.version)
         } finally { db.close(); context.deleteDatabase(name) }
     }
 

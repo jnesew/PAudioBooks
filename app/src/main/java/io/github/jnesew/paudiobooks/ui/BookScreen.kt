@@ -245,8 +245,17 @@ internal fun BookPage(
     }
 
     if (details != null && bookmarksOpen) ModalBottomSheet(onDismissRequest = { bookmarksOpen = false }) {
-        Text(stringResource(R.string.bookmarks), Modifier.padding(16.dp), style = MaterialTheme.typography.headlineSmall)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.bookmarks), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            TextButton(onClick = { bookmarksOpen = false }) { Text(stringResource(R.string.close)) }
+        }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+            if (details.bookmarks.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.no_bookmarks_yet), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.no_bookmarks_hint), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
             items(details.bookmarks, key = { it.id }) { mark ->
                 var menuOpen by remember { mutableStateOf(false) }
                 val chapterIndex = details.chapters.indexOfLast { it.trackId == mark.trackId && it.startMs <= mark.offsetMs }
@@ -457,7 +466,7 @@ internal fun BookPage(
             Formatter.formatShortFileSize(context, details.tracks.sumOf { it.asset.sizeBytes }))) },
         confirmButton = { TextButton(onClick = { remove = false; onRemove(details.book.id) }) { Text(stringResource(R.string.remove)) } },
         dismissButton = { TextButton(onClick = { remove = false }) { Text(stringResource(R.string.cancel)) } })
-    if (readMetadata && details!=null) AlertDialog(onDismissRequest={ readMetadata=false },title={ Text(stringResource(R.string.read_metadata)) },text={ Text(stringResource(R.string.read_metadata_explanation)) },
+    if (readMetadata && details!=null) AlertDialog(onDismissRequest={ readMetadata=false },title={ Text(stringResource(details.metadataAction())) },text={ Text(stringResource(R.string.read_metadata_explanation)) },
         confirmButton={ TextButton(onClick={ readMetadata=false; informationOpen=false; audioFilesOpen=false; onReadMetadata(details.book.id) }) { Text(stringResource(R.string.continue_label)) } },
         dismissButton={ TextButton(onClick={ readMetadata=false }) { Text(stringResource(R.string.cancel)) } })
     if (verify && details!=null) AlertDialog(onDismissRequest={ verify=false },title={ Text(stringResource(R.string.verify_audio)) },text={ Text(stringResource(R.string.verify_audio_explanation)) },

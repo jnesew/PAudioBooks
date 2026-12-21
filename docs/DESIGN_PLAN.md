@@ -89,10 +89,12 @@ during prototyping without losing that visual character.
   narrator, and series if known; never query a remote service.
 - Genres and Authors use the selected compact Filters sheet: multi-select labels
   from local imported genre metadata and visible author credits, live matching,
-  fixed tabs, option search and independently scrolling lists. Genre choices are
+  pinned, horizontally scrollable tabs, option search and independently scrolling lists. Genre choices are
   created automatically from current books; missing tags appear as No genre.
-  Split comma-delimited genres while preserving periods/ampersands. Split clear
+  Split genres on commas, semicolons and slashes. Preserve compact slash pairs, periods and ampersands. Split clear
   comma-separated full author names; preserve ambiguous credits such as Doe, Jane.
+  Include language and abridgement when tagged or selected. Use explicit
+  title/author sort keys unless overridden by the user.
   Selections persist, intersect existing search/status and affect both list/grid.
   Active state/count on Filters replaces a library tag row. All dismissal methods
   keep changes; Clear all lives inside the sheet. There is no Apply footer.
@@ -137,10 +139,12 @@ Show total duration before starting, listening time left while in progress, and
 Finished after completion; keep full duration in Book information.
 A contextual Play/Resume/Open player action precedes openable Chapters/Bookmarks
 rows with counts/current chapter; do not expand their entire lists by default.
-Book information shows available description, genre, publisher, an explicit
-validated release date and full duration. Missing fields and ambiguous generic
+Book information shows available subtitle, description, genre, language,
+abridgement, publisher, ISBN-10, ISBN-13, ASIN, copyright, distinct explicit
+original publication and release dates and full duration. Missing fields and ambiguous generic
 dates are omitted. A bottom Audio files row opens storage mode, availability,
-formats, file count/size and maintenance actions. Its Back/outside/system Back
+formats, file count/size, tagged track/disc totals and maintenance actions.
+Offer explicit refresh for existing books without reimport or loss of edits. Its Back/outside/system Back
 returns to Book information; only one window is displayed. Keep both windows
 scrollable and retain their selection across Activity recreation.
 Editing, cover changes, completion/reset and removal live in the overflow menu;
@@ -227,8 +231,11 @@ permission prompt.
   listener has not paused or changed books meanwhile.
 - Finish only at confirmed end-of-book playback or explicit Mark finished. Merely
   seeking near the end must not mark it finished. Let listeners undo completion.
-- Swiping the Activity away while playing keeps playback; explicit Stop and system
-  force-stop end it. After reboot, the app restores position paused on next open.
+- Playback continues when the listener goes Home, switches apps, or locks the
+  screen. Swiping the app away in Recents saves the listening position, stops
+  playback, and clears the sleep timer. Explicit Stop and system force-stop also
+  end playback. On first open after a reboot, the app restores the saved
+  position and waits for the listener to press Play.
 
 ## Formats, chapters, and covers
 
@@ -254,7 +261,9 @@ release scope. See the [Media3 release notes](https://developer.android.com/jetp
 and [ID3 chapter API](https://developer.android.com/reference/androidx/media3/extractor/metadata/id3/ChapterFrame).
 
 Chapter precedence: valid user-defined ordering/overrides, valid embedded chapters,
-then one chapter per audio file. A single file without chapters remains playable
+including Xiph chapter comments when Media3 supplies no usable chapter table,
+then one chapter per audio file. Label file boundaries with unique tagged track
+titles that differ from the book title. A single file without chapters remains playable
 with a clear “No embedded chapters” state. Never invent chapter titles from a
 duration. Normalize chapters across files; ignore hidden or invalid entries, bound
 counts, and preserve useful valid entries. Prefer upstream handling when a file
@@ -274,7 +283,9 @@ tagging is inconsistent. Do not store or render arbitrary embedded HTML.
 
 Metadata separates album/track titles, retains multiple contributors, and uses
 per-file agreement with documented role fallbacks. Genre, publisher, tagged date,
-explicit release date and plain-text description are stored in schema 6. The
+explicit release date and plain-text description remain available. Schema 7
+adds catalog tags and per-track disc and track counts without scanning files
+during upgrade. The
 read-only [Book information target](design/PROTOTYPE_TARGETS.md#book-information-and-audio-files)
 keeps generic tagged DATE hidden and introduces no additional metadata editor.
 See the [mapping policy](ARCHITECTURE.md#embedded-audiobook-metadata).

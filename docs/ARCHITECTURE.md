@@ -69,12 +69,13 @@ scopes picker access to chosen files and folders.
 ## Library genre and author facets
 
 The selected [compact live filters](design/PROTOTYPE_TARGETS.md#library-and-covers)
-use imported genre text and visible author credits already in `BookSummary`.
+use imported genres, visible author credits, language and abridgement from `BookSummary`.
 Choices and counts derive from the current local library, so import/metadata
 completion creates choices without a genre registry, migration or extra I/O.
 Normalize whitespace, canonical Unicode and case for identity, keeping a displayed
-spelling. Split comma-delimited genres into up to 64 distinct tags per book;
-periods and ampersands remain literal. Author text
+spelling. Split genres at commas, semicolons and slashes, up to 64 distinct
+choices per book. Retain compact slash pairs as additional choices.
+Periods and ampersands remain literal. Author text
 uses conservative comma splitting: split when every comma-delimited part contains
 multiple words, preserving initials/periods; otherwise retain the complete credit.
 This handles common full-name lists while keeping Doe, Jane and ambiguous short
@@ -85,21 +86,20 @@ stays unchanged, so existing metadata gains
 separate genre choices without a migration or source reread. Missing
 fields have distinct sentinel keys, separate from any literal imported label.
 
-Genre selections form a union, as do author selections; intersect those groups
+Selections within each group form a union. Intersect all active groups
 with existing search/status criteria, then preserve the chosen sort for list/grid.
-Facet counts respect the other facet plus search/status, without hiding zero-count
+Facet counts respect the other groups plus search/status, without hiding zero-count
 selected choices. Retain removed selected labels as zero-count choices so a stale
 filter is always removable. Search within the sheet narrows options only.
 
-DataStore persists both selection sets with the existing library preferences.
+DataStore persists all four selection sets with the existing library preferences.
 Atomic toggles avoid lost rapid selections; errors leave the stored selection
 unchanged and show recovery text. The button's active state and selected-value
-count carry library filter state without a visible tag/Clear row. Fixed tabs
-keep Authors accessible above a long lazy genre list. The sheet applies live;
-all dismissal methods keep selections, and Clear all resets both sets. Compact
+count carry library filter state without a visible tag/Clear row. Tabs stay above the choices and scroll horizontally when optional groups appear. The sheet applies live;
+all dismissal methods keep selections, and Clear all resets all sets. Compact
 windows keep tabs/Close fixed while the title/search can scroll with options.
 Filtering does not send media commands, change Continue listening or replace the
-loaded book. No parser, schema, provider, permission or runtime dependency changes.
+loaded book. Language keys are independent of localized labels. Hide untagged optional groups unless selected.
 
 Official [Compose bottom-sheet guidance](https://developer.android.com/develop/ui/compose/components/bottom-sheets)
 and [sheet-state guidance](https://developer.android.com/develop/ui/compose/components/bottom-sheets-partial)
@@ -189,12 +189,28 @@ contextual names, 48dp targets, tooltips and state.
 
 ## Embedded audiobook metadata
 
+Schema 7 uses a [Room auto-migration](https://developer.android.com/training/data-storage/room/migrating-db-versions)
+from 6. Nullable catalog fields are embedded in books and tracks. Tagged totals,
+disc numbers and a default-off refresh marker belong to tracks. The migration
+performs no source reads. New imports and refreshes reconcile each catalog field
+independently. User title and author overrides take precedence over sort tags.
+The catalog is read-only and outside the progress transfer format.
+
+Use ID3 TIT3, TLAN, TCOP, TSOA/TSOT, TSOP, TRCK and TPOS, explicit TXXX fields,
+Vorbis comments, Apple freeform tags and exposed mdta. Accept bounded positive
+tagged counts including [Media3 totals](https://developer.android.com/reference/androidx/media3/common/MediaMetadata).
+Validate ISBN checksums separately and require ten alphanumeric ASIN characters.
+These checks do not confirm assignment. Group recognized language names, ISO
+codes and regional variants by primary language. Only explicit abridgement
+values count. Only original publication tags populate original publication,
+never DATE, TDOR or generic release dates. Keep date precision for display.
+
 Schema 6 adds nullable per-track `BookMetadata`, book-level imported genre,
 publisher, date, release date and description, and a metadata-management flag.
 Room generates the additive 5→6 migration; prior migrations remain. Existing
 book values, overrides, identity, notes and progress survive. The
-read-only Book information view shows:
-description, genre, publisher and valid explicit release date. Generic tagged
+read-only Book information view shows the catalog alongside description,
+genre, publisher and valid explicit release date. Generic tagged
 DATE is hidden. No new editor, search rule or portability field is introduced.
 Bounded description markup is converted to plain text
 inside the isolated process using the public Android Html API without an image
@@ -203,7 +219,15 @@ loader. Only the flattened string crosses IPC; no HTML/spans reach Room or UI.
 The collector reads Media3 entries rather than passing contributors through its
 singular music-oriented builder. Author precedence is explicit AUTHOR, an
 explicit involved-person role, ARTIST, then ALBUMARTIST. Narrator precedence is
-NARRATOR, an explicit involved-person role, Vorbis PERFORMER, then COMPOSER.
+NARRATOR, an explicit involved-person role, Vorbis PERFORMER, a single English
+“read by” or “narrated by” phrase within ARTIST or ALBUMARTIST, then COMPOSER.
+The phrase rule handles [MusicBrainz credits](https://musicbrainz.org/doc/Style/Specific_types_of_releases/Audiobook)
+without splitting ordinary names on punctuation. For [accessible publishing](https://apln.ca/introduction-to-id3-tags-in-audiobooks/),
+a distinct ALBUMARTIST alongside an ARTIST author can be selected as narrator
+during bulk review. The choice requires agreement among candidates, at most
+512 characters, and no stronger reader tag on any inspected track. It uses
+the existing user override and counts toward review budgets. Unselected
+alternatives are transient. Deferred reads never create overrides.
 Translator accepts its explicit tag or involved-person role. Series/number tags
 precede movement fallbacks; a movement number is not attached to an unrelated
 explicit series. Fallback origin is stored per track. Generic writer, conductor,
@@ -217,8 +241,8 @@ payloads: only those allowlisted text payloads are decoded, with encoding/size
 bounds. Containers, chapter tables and artwork still use the selected upstream
 stack; this adds no container parser or runtime dependency.
 
-Repeated people and genres are trimmed, deduplicated and sorted before joining
-for the existing string fields. Storage does not split names on punctuation; the
+Trim and deduplicate contributors in billing order. Keep repeated genre values
+sorted so different tag order across tracks still gives book-level agreement. Storage does not split names on punctuation; the
 library derives conservative author filter choices separately, as described above. Limits are
 32 values and 4,096 characters per field, 4,096 inspected entries and 512Ki
 characters of retained per-file book fields per book. Excess optional values are
@@ -247,7 +271,8 @@ date retains its tagged precision and meaning; it is not labeled a publication
 date. Explicit release dates are stored separately. Metadata not exposed by the
 pinned extractor remains unknown; in particular, FFmpeg's nested `udta/meta`
 `mdta` layout is not equivalent to the supported `moov/meta` layout. Ordinary
-MP4 `desc`/`ldes`/publisher atoms not emitted by Media3 are not claimed supported.
+MP4 `desc`, `ldes` and `©pub` fields remain unavailable in the ordinary-atom
+fixture. Use the exposed freeform DESCRIPTION and PUBLISHER paths where present.
 The [information-window target](design/PROTOTYPE_TARGETS.md#book-information-and-audio-files)
 uses the existing InputDialog in both themes, with short merged label/value
 semantics and full description wrapping. One native Dialog switches between
@@ -255,9 +280,9 @@ Book information and Audio files without overlapping outgoing windows. Changing
 the page title resets its scroll to the heading; saveable flags preserve the
 selected page across Activity recreation. Android's best-date-pattern API formats valid ISO year,
 year/month and full-date precision in the configured locale without fabricating
-missing parts. Audio files contains storage/availability and existing maintenance
-actions; recovery remains on the book page. This changes no parser, source-access,
-metadata-write, player/session or schema behavior.
+missing parts. Audio files shows tagged totals separately from actual file
+count, availability and maintenance actions. Report track totals per tagged
+disc when available. Recovery remains on the book page.
 
 Follow [Android Inspector guidance](https://developer.android.com/media/media3/inspector/retrieve-metadata)
 and [Room migration guidance](https://developer.android.com/training/data-storage/room/migrating-db-versions).
@@ -281,12 +306,23 @@ history, and append explicitly reviewed additions after old order. Failed or
 limited scans change nothing. Journal candidate IDs distinguish committed additions
 from cancelled work. A loaded target reloads paused through the sole service.
 Derived file-boundary chapters support existing assets without rewriting notes.
+Only untitled file boundaries use unique track titles distinct from book titles.
+When normalized Media3 chapters are empty, pair numbered keys from
+[VorbisComment](https://developer.android.com/reference/androidx/media3/extractor/metadata/vorbis/VorbisComment)
+using the [Xiph Chapter Extension](https://wiki.xiph.org/Chapter_Extension).
+Accept indices 000–999 and decimal seconds to millisecond precision. Ignore
+conflicting timestamps, orphan names and URL fields. Apply existing bounds and
+derive ends from the next valid start or known duration.
 
-Explicit deferred metadata uses a 64MiB/file, 64MiB/book pass. Discoveries publish
+Explicit refresh includes previously inspected linked files and legacy private
+copies. The latter use validated app-owned paths and the same bounded descriptor
+inspection. Only the deferred-only internal path skips completed sources.
+Both use a 64MiB/file, 64MiB/book pass. Discoveries publish
 atomically with per-file provenance and the agreement policy above, replacing only
 fallback chapters and preserving overrides/history. A journal owns candidate covers.
 Capped passes resume at the next unvisited asset via a transient cursor bounded to
-64 books; Room retains discoveries across process death. Only the loaded target
+64 books. Room retains discoveries and marks unfinished refresh tracks when a
+partial pass commits, allowing the next request to continue after process death. Only the loaded target
 reloads paused. This is distinct from full SHA verification, which requires an
 explicit verification/reconnect action. Provider/cost and physical acceptance remain
 release criteria; there is no private-audio choice for new imports.
@@ -410,6 +446,13 @@ Fall back to a placeholder when art is oversized or malformed.
   comes first. Force stop/process death may skip lifecycle callbacks; never rely
   on `onDestroy` alone.
   Reopening recovers the last durable checkpoint paused. Reboot never auto-plays.
+
+Use [Media3 player events](https://developer.android.com/media/media3/exoplayer/listening-to-player-events)
+for seek checkpoints. Keep the active book ID separate from navigation in
+[saveable UI state](https://developer.android.com/develop/ui/compose/state-saving).
+Treat [loading directory cursors](https://developer.android.com/reference/android/provider/DocumentsContract#EXTRA_LOADING)
+as incomplete inventories. Renew individual picker grants only for the exact
+stored document, following [SAF](https://developer.android.com/training/data-storage/shared/documents-files).
 
 Headset controls apply to a live session in v1. Restarting a dead service from a
 media button requires a separately tested MediaButtonReceiver/resumption path;

@@ -1,8 +1,6 @@
 # Versioning and release preparation
 
-PAudioBooks follows the version-bump and release-cycle rules used by
-[ComicReader](https://github.com/jnesew/ComicReader/blob/main/docs/RELEASING.md#version-notes-and-source).
-Version values live in `defaultConfig` in
+PAudioBooks version values live in `defaultConfig` in
 [app/build.gradle.kts](../app/build.gradle.kts). Assigned source values identify
 the current release cycle; they are not a publication record. Published versions
 and changes are recorded in the [changelog](../CHANGELOG.md) and release notes.
@@ -76,7 +74,6 @@ and byte-identical signed APK; otherwise prepare a new version.
 
 Run [Building](BUILDING.md) and [Testing](TESTING.md), review the
 [release gates](IMPLEMENTATION_PLAN.md#release-criteria), then follow
-[Signing](SIGNING.md) for an explicitly authorized release. Version selection,
-committing, signing, pushing tags, and publishing are separate actions; this
-policy does not authorize publication. Preparation is manual; this repository
-has no automatic version-bump or release-publishing helper.
+[Signing](SIGNING.md). For PAudioBooks version codes 3 and above, verify
+both hybrid signers and the original certificate before distribution.
+Signing, tagging and publishing are separate manual steps.
