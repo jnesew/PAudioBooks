@@ -204,3 +204,17 @@ with the SDK verifier. It checks rejection of legacy-only signing, incorrect
 pins, an unexpected rollback policy and the wrong package. No production
 credentials or devices are used. Host verification leaves the
 [device update checks](SIGNING.md#sign-and-verify) open.
+
+## Release helper
+
+With the [release prerequisites](RELEASING.md#requirements), run
+
+```sh
+python3 -m unittest discover -s scripts/tests -v
+CHECK_SIGNATURE_COPY=1 python3 tools/signing/test_hybrid.py -v
+```
+
+The host tests simulate publication history and staging. The SDK test uses
+disposable keys to check exact signature transfer for both rollback settings.
+Use [isolated release builds](BUILDING.md#isolated-release-builds) to test
+the full unsigned path. Signed candidates still need device and update checks.

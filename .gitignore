@@ -35,3 +35,7 @@ Thumbs.db
 *.pfx
 *.lineage
 *.idsig
+
+# Local release bundles and signing paths
+/dist/
+/signing/release.local.json

@@ -96,3 +96,16 @@ Install only completed successful builds, never a leftover APK after a build fai
 Continue with [Testing](TESTING.md) for lint, unit tests, release-boundary checks,
 and device journeys. Android's [command-line build guide](https://developer.android.com/build/building-cmdline)
 describes wrapper tasks and build variants.
+
+## Isolated release builds
+
+With the [release prerequisites](RELEASING.md#requirements) and clean committed
+source, run the unsigned workflow without GitHub or production keys.
+
+```sh
+scripts/prepare-obtainium-release.sh --development --check
+scripts/prepare-obtainium-release.sh --development
+```
+
+The helper builds in temporary directories under ignored `dist/` and leaves
+the checkout's Gradle outputs untouched. See [Testing](TESTING.md#release-helper).

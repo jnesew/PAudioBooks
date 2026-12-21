@@ -14,6 +14,9 @@ inspect the actual error rather than treating every verification failure as
 expected. Development signatures and optimized validation builds do not establish
 release readiness.
 
+For an Obtainium bundle, follow [release preparation](RELEASING.md#obtainium-release-preparation)
+after provisioning. The standalone commands below sign a single APK.
+
 ## Manual APK signing
 
 The [signing helper](../tools/signing/hybrid.py) supports PAudioBooks version
@@ -54,16 +57,24 @@ set -eu
 case "${ALLOW_ROLLBACK:-}" in true|false) ;; *) echo "Set ALLOW_ROLLBACK to true or false" >&2; exit 1 ;; esac
 umask 077
 mkdir "$HYBRID_DIR"
+prefix=${HYBRID_ALIAS_PREFIX:-paudiobooks}
 signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
-keytool -genkeypair -storetype PKCS12 -keystore "$HYBRID_DIR/classical.p12" -alias paudiobooks-classical -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=PAudioBooks Classical"
-keytool -genkeypair -storetype PKCS12 -keystore "$HYBRID_DIR/pqc.p12" -alias paudiobooks-pqc -keyalg ML-DSA-65 -sigalg ML-DSA-65 -validity 36500 -dname "CN=PAudioBooks PQC"
+keytool -genkeypair -storetype PKCS12 -keystore "$HYBRID_DIR/classical.p12" -alias "$prefix-classical" -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=PAudioBooks Classical"
+keytool -genkeypair -storetype PKCS12 -keystore "$HYBRID_DIR/pqc.p12" -alias "$prefix-pqc" -keyalg ML-DSA-65 -sigalg ML-DSA-65 -validity 36500 -dname "CN=PAudioBooks PQC"
 for role in classical pqc; do
-    keytool -list -v -keystore "$HYBRID_DIR/$role.p12" -alias "paudiobooks-$role"
+    keytool -list -v -keystore "$HYBRID_DIR/$role.p12" -alias "$prefix-$role"
     "$signer" rotate --out "$HYBRID_DIR/$role.lineage" \
         --old-signer --ks "$RELEASE_KEYSTORE" --ks-key-alias "$RELEASE_KEY_ALIAS" --set-rollback "$ALLOW_ROLLBACK" \
-        --new-signer --ks "$HYBRID_DIR/$role.p12" --ks-key-alias "paudiobooks-$role"
+        --new-signer --ks "$HYBRID_DIR/$role.p12" --ks-key-alias "$prefix-$role"
 done
 ```
+
+With a single key in each hybrid store, setup and signing select it automatically
+regardless of its alias. The example uses `paudiobooks` as a default prefix.
+For stores with multiple keys, export `HYBRID_ALIAS_PREFIX` before setup,
+preflight and signing. For example, `export HYBRID_ALIAS_PREFIX=audio` selects
+`audio-classical` and `audio-pqc`. This variable is separate from the original
+`RELEASE_KEY_ALIAS` and is not saved by setup.
 
 Independently review each certificate fingerprint against the provisioning
 record. Store the public fingerprints in `base`, `classical` and `pqc` as
@@ -95,6 +106,18 @@ python3 tools/signing/hybrid.py sign "$HYBRID_DIR" "$RELEASE_KEYSTORE" "$RELEASE
 python3 tools/signing/hybrid.py verify "$apk"
 ```
 
+Run `python3 tools/signing/hybrid.py sign --help` for argument details.
+During signing, match the password prompt to the keystore.
+
+| apksigner prompt | Keystore |
+| --- | --- |
+| `signer #1` | Original release keystore (`RELEASE_KEYSTORE`) |
+| `hybrid classical signer` | `classical.p12` (RSA-4096) |
+| `hybrid PQC signer` | `pqc.p12` (ML-DSA-65) |
+
+If asked for a separate key password, use the key password for the named signer.
+The `verify` command needs no passwords.
+
 Keep the verified bytes and record the printed SHA-256, source revision,
 version and certificate pins. Signing again can produce different bytes.
 Never modify the APK after signing. Check [apksigner](https://developer.android.com/tools/apksigner)
@@ -115,4 +138,5 @@ test, unsigned, and `.validation` APKs are not release downloads. Review the
 version, certificate, artifact hash, known limitations, and acceptance evidence
 before tagging or uploading. The README's Obtainium link uses this repository's
 GitHub release assets, so it needs an actual signed APK there. A fork must update
-that source to its own repository. No workflow here automatically signs or publishes.
+that source to its own repository. Only candidate and public preparation can sign
+an APK. Publication is manual.

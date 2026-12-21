@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 — 2026-12-21
+
+- Show more embedded book information, improve narrator selection and chapter
+  labels, and add Language and Abridgement filters when those tags are available.
+- Refresh book details without reimporting or losing edits, bookmarks or progress.
+- Improve resume and position saving, recovery when linked audio becomes
+  unavailable, and previews when transferring progress.
+- Adapt player controls to narrow screens, landscape and larger text.
+- Add hybrid APK signing for Android 17 and keep the original signing
+  certificate on older Android versions.
+
+See the [release notes](docs/RELEASE-NOTES-0.2.0.md) for update details.
+
 ## 0.1.1 — 2026-11-13
 
 - Replace the launcher icon with white headphones over an open book on forest green.

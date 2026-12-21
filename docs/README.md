@@ -3,6 +3,7 @@
 ## Using the app
 
 - [Usage guide](USAGE.md): adding books, listening tools, library management, and recovery.
+- [0.2.0 release notes](RELEASE-NOTES-0.2.0.md): book details, playback and update compatibility.
 - [0.1.1 release notes](RELEASE-NOTES-0.1.1.md): launcher icon update.
 - [0.1.0 release notes](RELEASE-NOTES-0.1.0.md): initial features, installation and limitations.
 - [Changelog](../CHANGELOG.md): changes by release cycle.
@@ -12,7 +13,7 @@
 
 - [Building](BUILDING.md): toolchain, SDK setup, variants, and installation.
 - [Testing](TESTING.md): checks, synthetic fixtures, and device verification.
-- [Releasing](RELEASING.md): version bumps, release cycles, version codes, notes, and tags.
+- [Releasing](RELEASING.md): version bumps, candidates, prereleases and Obtainium bundles.
 - [Signing](SIGNING.md): unsigned artifacts, signing identity, and manual APK signing.
 - [Forking](FORKING.md): license, independent app identity, and distribution considerations.
 - [Demo library](demo/README.md): fictional screenshot content and reproducible media generation.

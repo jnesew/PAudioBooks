@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
+import zipfile
 
 import hybrid
 
@@ -29,6 +31,9 @@ class HybridTest(unittest.TestCase):
             source = work / "unsigned.apk"
             hybrid.run(tools / "aapt2", "link", "-I", sdk / "platforms/android-37.0/android.jar",
                        "--manifest", manifest, "-o", work / "raw.apk")
+            # The signature copier reads the last 1024 bytes even on tiny APKs.
+            with zipfile.ZipFile(work / "raw.apk", "a") as apk:
+                apk.writestr("assets/fixture.txt", b"fixture".ljust(2048))
             hybrid.run(tools / "zipalign", "-P", "16", "4", work / "raw.apk", source)
             policy = {"remove_rollback_from_code": None}
             stores = {}
@@ -36,7 +41,7 @@ class HybridTest(unittest.TestCase):
             with unittest.mock.patch.dict(os.environ, FIXTURE_SECRET=secrets.token_urlsafe(32)):
                 for role in ("base", "classical", "pqc"):
                     store = work / (role + ".p12")
-                    alias = "paudiobooks-" + role
+                    alias = "fixture-" + role
                     key = ["-alias", alias, "-keystore", store, "-storetype", "PKCS12",
                            "-storepass:env", "FIXTURE_SECRET"]
                     algorithm = (["-keyalg", "ML-DSA-65", "-sigalg", "ML-DSA-65"] if role == "pqc"
@@ -64,7 +69,14 @@ class HybridTest(unittest.TestCase):
                                    "--old-signer", *stores["base"], "--set-rollback", pins[-1],
                                    "--new-signer", *stores[role])
                     output = work / f"signed-{cutoff}.apk"
-                    hybrid.sign(tools, probe, policy, source, output, work, stores["base"], password, package)
+                    # Exercise automatic selection and a custom prefix with the same keys.
+                    prefix = "" if cutoff is None else "fixture"
+                    with unittest.mock.patch.dict(os.environ, HYBRID_ALIAS_PREFIX=prefix):
+                        self.assertEqual(hybrid.hybrid_alias("pqc"), "fixture-pqc" if prefix else "")
+                        hybrid.sign(tools, probe, policy, source, output, work, stores["base"], password, package)
+                    if os.environ.get("CHECK_SIGNATURE_COPY") == "1":
+                        compare = Path(__file__).resolve().parents[2] / "scripts/compare_apk_signatures.py"
+                        hybrid.run(sys.executable, compare, "--apksigner", signer, "--exact", output, source)
                     reject(output, [pins[0], pins[2], pins[1], pins[3]], "Wrong hybrid signer")
                     reject(output, pins[:3] + ["false" if cutoff is None else "true"],
                            "Unexpected rotation capabilities")
